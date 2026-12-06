@@ -80,6 +80,16 @@ try {
     if ([SccGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
 
+# ---- power: is the mains connected (script-gui kit 2026-12-06.1) -------------------------------------
+# Read-only: GetSystemPowerStatus only. Nothing here changes a power setting or keeps Windows awake.
+$script:PowerApi = $false
+try {
+    if (-not ('SccGuiPower' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiPower { [StructLayout(LayoutKind.Sequential)] struct Status { public byte Line; public byte Flag; public byte Percent; public byte Saver; public int Life; public int FullLife; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status s); public static int Line() { Status s; return GetSystemPowerStatus(out s) ? s.Line : 255; } public static int Percent() { Status s; return GetSystemPowerStatus(out s) ? s.Percent : 255; } }'
+    }
+    $script:PowerApi = $true
+} catch { }
+
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
 
@@ -102,7 +112,7 @@ $controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot','StepperHos
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
 'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'RootGrid', 'HeaderCard', 'StatusCard',
-'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint'
+'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint', 'PowerWarning', 'PowerWarningTitle', 'PowerWarningDetail'
 $missing = @()
 foreach ($n in $controlNames) {
     $c = $win.FindName($n)
@@ -130,6 +140,7 @@ $script:DlgValue = $null
 $script:DlgChecks = @{}
 $script:DlgText = $null
 $script:ConsoleSaved = Set-GuiConsoleEncoding
+$script:PowerCheckedAt = 0
 $script:ShareUrl = ''
 # The share step printed "MICROBIN UPLOAD: skipped; ..." (ticked, but no server configured): its reason.
 $script:ShareSkipped = ''
@@ -232,6 +243,30 @@ function Add-ConsoleLines {
 function Add-ConsoleNote {
     param([string]$Text)
     Add-ConsoleLines @('[GUI] ' + $Text)
+}
+
+# ---- power warning (script-gui kit 2026-12-06.1) -----------------------------------------------
+function Get-PowerSnapshot {
+    # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
+    # does not know, is not a warning.
+    if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    $pct = [SccGuiPower]::Percent()
+    return [pscustomobject]@{ OnBattery = ([SccGuiPower]::Line() -eq 0); Percent = $(if ($pct -le 100) { $pct } else { $null }) }
+}
+
+function Set-PowerWarning {
+    param([bool]$OnBattery, $Percent = $null)
+    if (-not $OnBattery) { $ui.PowerWarning.Visibility = 'Collapsed'; return }
+    $ui.PowerWarningDetail.Text = 'Plug in the charger now' + $(if ($null -ne $Percent) { ' (battery ' + $Percent + '%)' } else { '' }) + '. A removal or scan that loses power stops halfway.'
+    $ui.PowerWarning.Visibility = 'Visible'
+}
+
+function Update-PowerWarning {
+    # Asked of Windows at most every 2 seconds, from the window's one timer. Display only.
+    $now = [Environment]::TickCount
+    if ($script:PowerCheckedAt -ne 0 -and [Math]::Abs($now - $script:PowerCheckedAt) -lt 2000) { return }
+    $script:PowerCheckedAt = $now
+    try { $p = Get-PowerSnapshot; Set-PowerWarning -OnBattery $p.OnBattery -Percent $p.Percent } catch { }
 }
 
 # ---- stepper -----------------------------------------------------------------------------------
@@ -366,6 +401,8 @@ function New-DialogWindow {
     )
     $w = New-Object System.Windows.Window
     $w.Title = $Title; $w.SizeToContent = 'WidthAndHeight'; $w.MaxWidth = 660; $w.ResizeMode = 'NoResize'
+    # Never taller than the screen: the content scrolls and the buttons stay in sight.
+    $w.MaxHeight = [System.Windows.SystemParameters]::WorkArea.Height
     $w.ShowInTaskbar = $false; $w.WindowStartupLocation = 'CenterOwner'
     if ($win.IsLoaded) { $w.Owner = $win }
     # A dialog is its own window and does not see the main window's resources, so it gets a copy of
@@ -375,7 +412,6 @@ function New-DialogWindow {
     $w.FontFamily = $win.FontFamily; $w.FontSize = $win.FontSize
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($w, [System.Windows.Media.TextOptions]::GetTextFormattingMode($win))
     $sp = New-Object System.Windows.Controls.StackPanel
-    $sp.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
     $head = New-Object System.Windows.Controls.TextBlock
     $head.Text = $Title; $head.FontSize = 15; $head.FontWeight = 'SemiBold'; $head.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
     $head.Foreground = Get-Brush 'Foreground'
@@ -455,9 +491,17 @@ function New-DialogWindow {
         $gated = $tag.Gated; $word = $TypeWord; $boxRef = $tag.Text
         $boxRef.add_TextChanged({ param($s, $e) foreach ($g in $gated) { $g.IsEnabled = (([string]$boxRef.Text) -ceq $word) } }.GetNewClosure())
     }
-    [void]$sp.Children.Add($wp)
+    # Everything above the buttons scrolls; the buttons are always the last child of the root.
+    $scrollAll = New-Object System.Windows.Controls.ScrollViewer
+    $scrollAll.VerticalScrollBarVisibility = 'Auto'; $scrollAll.HorizontalScrollBarVisibility = 'Disabled'
+    $scrollAll.MaxHeight = [Math]::Max(160, [System.Windows.SystemParameters]::WorkArea.Height - 150)
+    $scrollAll.Content = $sp
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
+    [void]$root.Children.Add($scrollAll)
+    [void]$root.Children.Add($wp)
     $w.Tag = $tag
-    $w.Content = $sp
+    $w.Content = $root
     return $w
 }
 
@@ -1313,6 +1357,20 @@ if ($SelfTest) {
     Test-Gate 'PersistRemove' (New-DialogWindow -Title 'Confirm persistence cleanup' -Message 'x' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
     $plain = New-DialogWindow -Title 'Plain' -Message 'x' -Buttons @(@{ Text = 'Continue'; Value = 'go' })
     if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a dialog without a typed word has its button disabled') }
+    # A tall dialog (long detail, many tick boxes) fits the screen: its body scrolls, its buttons stay in sight.
+    $tallChecks = @(for ($index = 0; $index -lt 80; $index++) { [pscustomobject]@{ Key = [string]($index + 1); Text = ('Item ' + $index); Checked = $false } })
+    $tall = New-DialogWindow -Title 'Tall' -Message 'x' -Detail (@(1..60) -join "`r`n") -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks $tallChecks
+    if ($tall.Content.Children[0] -isnot [System.Windows.Controls.ScrollViewer] -or $tall.Content.Children[0].MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height - 100 -or $tall.MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height) { [void]$fails.Add('a tall dialog can grow past the screen, so its buttons could be out of sight') }
+    if ($tall.Content.Children[$tall.Content.Children.Count - 1] -isnot [System.Windows.Controls.WrapPanel]) { [void]$fails.Add('the dialog buttons are not below the scrolling part') }
+    # Power warning: big, red, with the battery level; gone once the charger is in.
+    Set-PowerWarning -OnBattery $true -Percent 43
+    if ($ui.PowerWarning.Visibility -ne 'Visible' -or $ui.PowerWarningDetail.Text -notmatch 'battery 43%') { [void]$fails.Add('the not-on-power warning is not shown when the PC runs on its battery') }
+    if ([double]$ui.PowerWarningTitle.FontSize -lt 18 -or $ui.PowerWarningTitle.Text -cne 'THIS COMPUTER IS NOT CONNECTED TO POWER' -or $ui.PowerWarning.Background.Color -ne (Get-Brush 'DangerSolid').Color) { [void]$fails.Add('the not-on-power warning is not big and red') }
+    Set-PowerWarning -OnBattery $false
+    if ($ui.PowerWarning.Visibility -ne 'Collapsed') { [void]$fails.Add('the not-on-power warning stays after the charger is plugged in') }
+    if (-not $script:PowerApi -or (Get-PowerSnapshot).OnBattery -isnot [bool]) { [void]$fails.Add('Windows could not be asked whether the mains is connected') }
+    # Start is pinned below the list of modes, so it never scrolls out of sight.
+    if ([System.Windows.Controls.DockPanel]::GetDock($ui.BtnStart) -ne 'Bottom' -or $ui.BtnStart.Parent -ne $ui.StartPanel) { [void]$fails.Add('the Start button is not pinned below the list of modes') }
     # Both palettes define the same tokens, and every token the script asks for exists.
     $light = @($win.Resources.Keys | Where-Object { ([string]$_).StartsWith('Brush.') } | ForEach-Object { [string]$_ } | Sort-Object)
     $dark = @($win.Resources['Theme.Dark'].Keys | Where-Object { $_ -is [string] -and $_.StartsWith('Brush.') } | Sort-Object)
@@ -1399,7 +1457,7 @@ $ui.BtnCopy.add_Click({ try { [System.Windows.Clipboard]::SetText($ui.ConsoleBox
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(250)
 $timer.add_Tick({
-        try { Invoke-Tick }
+        try { Update-PowerWarning; Invoke-Tick }
         catch {
             $msg = 'GUI error: ' + $_.Exception.Message
             try { Add-ConsoleNote $msg } catch { }
@@ -1480,6 +1538,7 @@ function Update-CompactLayout {
         $ui.HeaderCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 6) } else { New-Object System.Windows.Thickness(18, 12, 18, 12) })
         $ui.HeaderCard.Margin = $(if ($short) { New-Object System.Windows.Thickness(0, 0, 0, 8) } else { New-Object System.Windows.Thickness(0, 0, 0, 12) })
         $ui.TitleText.FontSize = $(if ($short) { 16 } else { 19 })
+        $ui.PowerWarningTitle.FontSize = $(if ($short) { 18 } else { 26 })
         $ui.StatusCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 8) } else { New-Object System.Windows.Thickness(16, 12, 16, 12) })
         $script:Compact.Height = $short
     }
