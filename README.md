@@ -16,8 +16,8 @@
 > **Allow on device** (or **Restore**). Do not turn Defender off. Please also report the false positive to
 > Microsoft at <https://www.microsoft.com/wdsi/filesubmission> so it stops being flagged.
 
-**BETA: 1.8.13-beta.3.** Download the [Latest beta release](https://github.com/pupontech/screenconnect-cleanup/releases/tag/v1.8.13-beta.3).
-A ScreenConnect copy is now removed whatever its digital signature says (revoked certificate, unsigned, altered), and there is a Continue online button. Includes the end-to-end review fixes, the reviewed cleanup repairs, persistence selection checkboxes, staged KVRT in Offline mode,
+**BETA: 1.8.13-beta.4.** Download the [Latest beta release](https://github.com/pupontech/screenconnect-cleanup/releases/tag/v1.8.13-beta.4).
+The window warns in red when the PC is not on power, keeps Start in sight and fits its dialogs to the screen. A ScreenConnect copy is now removed whatever its digital signature says (revoked certificate, unsigned, altered), and there is a Continue online button. Includes the end-to-end review fixes, the reviewed cleanup repairs, persistence selection checkboxes, staged KVRT in Offline mode,
 clear Online continuation choices and preserved Online attempts. Live elevated Windows acceptance
 is still required. Existing releases remain available; the installer command below downloads GitHub's Latest release.
 
