@@ -1,15 +1,16 @@
 # Submit-ConnectWiseReport.ps1 - create a sanitized local report package and
-# share it to MicroBin.
+# share it to MicroBin when at least one ScreenConnect instance is found.
 # PowerShell 5.1 compatible. Raw evidence and credential-bearing fields are not
 # included in the package. The local connectwise-report.zip stays in the run
 # root as an archive; the ONLY share path is a MicroBin paste of the sanitized
 # report JSON (server base URL from -MicroBinUrl, falling back to the first
 # nonblank line of microbin-url.txt beside this script). MicroBin is never a
-# ConnectWise submission. A failed share fails loudly but keeps the local
-# package; -NoUpload disables the share. After a successful MicroBin share the
-# paste URL is shown at the top of the generated HTML report with HTML
-# escaping; a failed upload never touches the report, and a report path that is
-# missing or malformed fails loudly.
+# ConnectWise submission. When no ScreenConnect instance is found, the local
+# package is still built and the MicroBin upload is skipped cleanly. A failed
+# share fails loudly but keeps the local package; -NoUpload disables the share.
+# After a successful MicroBin share the paste URL is shown at the top of the
+# generated HTML report with HTML escaping; a failed upload never touches the
+# report, and a report path that is missing or malformed fails loudly.
 #
 # The report carries incident context (Authorization and Delivery) from explicit
 # uploader parameters or existing findings, and, per
@@ -83,6 +84,7 @@ function Get-Field {
 function Get-ArrayValue {
     param([object]$Value)
     if ($null -eq $Value) { return @() }
+    if ($Value -is [System.Management.Automation.PSCustomObject] -and @($Value.PSObject.Properties).Count -eq 0) { return @() }
     if ($Value -is [System.Array]) { return $Value }
     return @($Value)
 }
@@ -899,6 +901,8 @@ try {
 
     if ($NoUpload) {
         Write-Host 'MICROBIN UPLOAD: disabled by operator'
+    } elseif (@($report.ScreenConnect.Instances).Count -eq 0) {
+        Write-Host 'MICROBIN UPLOAD: skipped; no ScreenConnect instance was found'
     } else {
         # MicroBin is the only report share path. The server base URL comes
         # from -MicroBinUrl or microbin-url.txt beside this script; with no

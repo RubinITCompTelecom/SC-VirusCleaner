@@ -307,8 +307,21 @@
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
+    <StackPanel Grid.Row="0">
+    <!-- power warning (script-gui kit 2026-12-06.1): shown for as long as Windows says the mains is
+         disconnected. A removal or scan that loses power stops halfway. -->
+    <Border x:Name="PowerWarning" Background="{DynamicResource Brush.DangerSolid}" CornerRadius="{StaticResource Radius.Card}"
+            Padding="18,12" Margin="0,0,0,12" Visibility="Collapsed">
+      <StackPanel>
+        <TextBlock x:Name="PowerWarningTitle" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource Brush.DangerForeground}"
+                   TextWrapping="Wrap" Text="THIS COMPUTER IS NOT CONNECTED TO POWER"/>
+        <TextBlock x:Name="PowerWarningDetail" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Brush.DangerForeground}"
+                   TextWrapping="Wrap" Margin="0,4,0,0" Text=""/>
+      </StackPanel>
+    </Border>
+
     <!-- header -->
-    <Border x:Name="HeaderCard" Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
+    <Border x:Name="HeaderCard" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -325,6 +338,7 @@
         </StackPanel>
       </Grid>
     </Border>
+    </StackPanel>
 
     <!-- middle: stepper | panel -->
     <Grid Grid.Row="1">
@@ -344,8 +358,11 @@
       </Border>
 
       <Grid Grid.Column="2">
-        <!-- start panel: the offline / online toggle -->
-        <ScrollViewer x:Name="StartPanel" VerticalScrollBarVisibility="Auto">
+        <!-- start panel: the offline / online toggle. Start stays pinned below the list, so it never
+             scrolls out of sight on a small or heavily scaled screen (script-gui kit 2026-12-06.1). -->
+        <DockPanel x:Name="StartPanel">
+          <Button x:Name="BtnStart" DockPanel.Dock="Bottom" Style="{StaticResource Button.Primary}" Margin="2,8,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="2,2,6,2">
             <TextBlock Style="{StaticResource Text.Heading}" FontSize="18" Text="Which part do you want to run?"/>
             <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,14"
@@ -389,10 +406,10 @@
               </StackPanel>
             </RadioButton>
 
-            <Button x:Name="BtnStart" Style="{StaticResource Button.Primary}" Margin="0,6,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
-            <TextBlock x:Name="PriorRunsText" Style="{StaticResource Text.Muted}" FontSize="12" Margin="0,16,0,0" Text=""/>
+            <TextBlock x:Name="PriorRunsText" Style="{StaticResource Text.Muted}" FontSize="12" Margin="0,10,0,0" Text=""/>
           </StackPanel>
-        </ScrollViewer>
+          </ScrollViewer>
+        </DockPanel>
 
         <!-- run panel -->
         <Grid x:Name="RunPanel" Visibility="Collapsed">

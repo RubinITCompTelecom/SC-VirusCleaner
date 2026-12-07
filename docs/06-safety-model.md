@@ -140,9 +140,11 @@ This is a report section, not a module — keep it proportionate, but do not omi
 ### 13. Automatic report share is minimized, and it is a paste, not a vault
 
 What the code does (`Submit-ConnectWiseReport.ps1`): the only share path is a post to the
-MicroBin paste server named by `-MicroBinUrl` or `microbin-url.txt` beside the script. With no
-URL configured nothing is sent and the uploader prints `MICROBIN UPLOAD: skipped; ...`. With
-`-NoUpload` (the offline half, or the share tick box unticked) nothing is sent either.
+MicroBin paste server named by `-MicroBinUrl` or `microbin-url.txt` beside the script, and
+only when at least one ScreenConnect instance is found. When no ScreenConnect instance is
+found, or when no URL is configured, nothing is sent and the uploader prints
+`MICROBIN UPLOAD: skipped; ...`. With `-NoUpload` (the offline half, or the share tick box
+unticked) nothing is sent either.
 
 - **What is sent:** only the sanitized report JSON, as the paste text. The ZIP, the HTML
   report and raw evidence stay on the PC. The shared copy is built separately: the computer
