@@ -205,6 +205,8 @@ try {
     Check ((Get-GuiShareUrl @('x', 'MICROBIN UPLOAD: https://p.example.invalid/p/a1')) -eq 'https://p.example.invalid/p/a1') 'the paste link is read'
     Check ((Get-GuiShareUrl @('MICROBIN UPLOAD: skipped; no MicroBin server URL is configured')) -eq '') 'a skipped upload is not mistaken for a link'
     Check ((Get-GuiShareSkipped @('MICROBIN UPLOAD: skipped; no MicroBin server URL is configured')) -eq 'no MicroBin server URL is configured') 'a skipped upload is detected with its reason (review #18)'
+    Check ((Get-GuiShareUrl @('MICROBIN UPLOAD: skipped; no ScreenConnect instance was found')) -eq '') 'a no-instance skip is not mistaken for a link'
+    Check ((Get-GuiShareSkipped @('MICROBIN UPLOAD: skipped; no ScreenConnect instance was found')) -eq 'no ScreenConnect instance was found') 'a no-instance skip is detected with its reason'
     Check ((Get-GuiShareSkipped @('MICROBIN UPLOAD: disabled by operator', 'MICROBIN UPLOAD: https://p.example.invalid/p/a1')) -eq '') 'an unticked (disabled) or real upload is not a skip'
     $uploader = [IO.File]::ReadAllText((Join-Path $ToolRoot 'Submit-ConnectWiseReport.ps1'))
     $m = [regex]::Match($uploader, "Write-Host 'MICROBIN UPLOAD: (skipped[^']*)'")

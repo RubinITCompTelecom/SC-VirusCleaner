@@ -3,7 +3,11 @@
 Semantic versions. The deploy zip is named `screenconnect-cleanup-v<VER>.zip`
 and carries a `VERSION` file so each build is self-identifying.
 
-## [1.8.13-beta.4] - 2026-12-06 - GUI: power warning, pinned Start, dialogs fit the screen
+## [1.8.13-beta.5] - 2026-12-07 - MicroBin upload only when ScreenConnect is found
+- Report sharing: `Submit-ConnectWiseReport.ps1` now uploads to MicroBin only when at least one ScreenConnect instance is found (`ScreenConnect.Instances` non-empty). When no ScreenConnect instance is found, the local `connectwise-report.zip` is still created, MicroBin is not contacted (`MICROBIN UPLOAD: skipped; no ScreenConnect instance was found`), and `report.html` is left unannotated. Also handles PowerShell 5.1 empty-object `{}` JSON serialization for empty arrays.
+- GUI: skipping MicroBin upload because no ScreenConnect instance was found displays as an informational muted status rather than warning that `microbin-url.txt` is empty.
+
+## [1.8.13-beta.4] - 2026-12-06 - Earlier beta release: GUI power warning, pinned Start, dialogs fit the screen
 - GUI: from the script-gui kit revision 2026-12-06.1. A big red "THIS COMPUTER IS NOT CONNECTED TO POWER" banner shows while the PC runs on battery (display only; the launcher's battery consent and keep-awake are unchanged). The Start button stays pinned below the list of modes. Dialogs never grow taller than the screen: the text scrolls and the buttons stay in sight.
 
 ## [1.8.13-beta.3] - 2026-11-25 - Earlier beta release: revoked-certificate removal fix, Continue online

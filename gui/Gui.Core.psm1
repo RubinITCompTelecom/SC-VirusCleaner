@@ -937,8 +937,8 @@ function Get-GuiShareUrl {
 
 function Get-GuiShareSkipped {
     # Submit-ConnectWiseReport.ps1 prints "MICROBIN UPLOAD: skipped; <reason>" when sharing was asked
-    # for but there is no server to send to (microbin-url.txt empty or missing). Returns the reason,
-    # or '' when no such line is present. "disabled by operator" (-NoUpload) is not a skip.
+    # for but skipped (for example, no ScreenConnect instance was found or microbin-url.txt is empty/missing).
+    # Returns the reason, or '' when no such line is present. "disabled by operator" (-NoUpload) is not a skip.
     param([string[]]$Lines)
     foreach ($l in @($Lines)) {
         $m = [regex]::Match([string]$l, '^\s*MICROBIN UPLOAD:\s*skipped\b;?\s*(.*?)\s*$')

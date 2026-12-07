@@ -146,8 +146,10 @@ powershell -File .\detect-remote-access.ps1 [-Target screenconnect,anydesk] [-Al
 
 After the final report exists, the report step builds a **sanitized local
 package** and shares the sanitized report JSON to the configured MicroBin
-server. MicroBin is the only share path - there is no authenticated relay
-upload and no ZIP is sent anywhere.
+server when at least one ScreenConnect instance is found. MicroBin is the only
+share path - there is no authenticated relay upload and no ZIP is sent
+anywhere. When no ScreenConnect instance is found, the local package is kept on
+disk and nothing is uploaded.
 
 The local run folder keeps:
 

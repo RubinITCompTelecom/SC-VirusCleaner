@@ -404,6 +404,31 @@ try {
     Check '-NoUpload skips the MicroBin share cleanly' ($outNoUp.Rc -eq 0 -and $outNoUp.Output -match 'MICROBIN UPLOAD: disabled by operator') $outNoUp.Output
     Check '-NoUpload never contacts the server' ((Read-MicroBinLog $srvNoUp.Log).Count -eq 0) ($outNoUp.Output)
 
+    # ---- 12b. No ScreenConnect instances skips MicroBin without uploading ------
+    $srvNoSc = Start-MicroBinServer -Mode 'success'
+    $noScUrl = 'http://127.0.0.1:' + $srvNoSc.Port
+    $noScDir = Join-Path $probeRoot 'no-sc-run'
+    $null = New-Item -ItemType Directory -Path $noScDir -Force
+    $noScFindings = Join-Path $noScDir 'findings.json'
+    $noScReport = Join-Path $noScDir 'report.html'
+    [System.IO.File]::WriteAllText($noScReport, '<!DOCTYPE html><html><body><p>Clean machine</p></body></html>')
+    $noScJson = '{"SchemaVersion":4,"GeneratedUtc":"2026-09-06T10:00:00Z","ComputerName":"CLEAN-PC","ScreenConnect":{"Instances":[],"ParseIssues":[],"Historical":[{"TimeUtc":"2026-01-01 00:00:00","Identifier":"OLD123"}]},"OtherTargets":[{"Name":"AnyDesk","Hits":[{"Kind":"Service","Name":"AnyDesk","Path":"C:\\Program Files\\AnyDesk\\AnyDesk.exe"}]}]}'
+    [System.IO.File]::WriteAllText($noScFindings, $noScJson)
+    $outNoSc = Invoke-UploaderRun @('-FindingsJson', $noScFindings, '-WorkDir', $noScDir, '-ReportHtml', $noScReport, '-MicroBinUrl', $noScUrl, '-AllowInsecureRelay')
+    Check 'no ScreenConnect instances skips MicroBin cleanly' ($outNoSc.Rc -eq 0 -and $outNoSc.Output -match 'MICROBIN UPLOAD: skipped; no ScreenConnect instance was found') $outNoSc.Output
+    Check 'no ScreenConnect instances still builds local package' (Test-Path -LiteralPath (Join-Path $noScDir 'connectwise-report.zip')) $outNoSc.Output
+    Check 'no ScreenConnect instances never contacts MicroBin' ((Read-MicroBinLog $srvNoSc.Log).Count -eq 0) $outNoSc.Output
+    Check 'no ScreenConnect instances leaves HTML report unannotated' (-not ([System.IO.File]::ReadAllText($noScReport).Contains('scc-microbin-paste'))) ([System.IO.File]::ReadAllText($noScReport))
+
+    # PowerShell 5.1 ConvertTo-Json can serialize an empty array as {}.
+    $noScObjDir = Join-Path $probeRoot 'no-sc-empty-obj'
+    $null = New-Item -ItemType Directory -Path $noScObjDir -Force
+    $noScObjFindings = Join-Path $noScObjDir 'findings.json'
+    [System.IO.File]::WriteAllText($noScObjFindings, '{"SchemaVersion":4,"GeneratedUtc":"2026-09-06T10:00:00Z","ComputerName":"CLEAN-PC-51","ScreenConnect":{"Instances":{}}}')
+    $outNoScObj = Invoke-UploaderRun @('-FindingsJson', $noScObjFindings, '-WorkDir', $noScObjDir, '-MicroBinUrl', $noScUrl, '-AllowInsecureRelay')
+    Check 'empty-object Instances ({}) skips MicroBin cleanly' ($outNoScObj.Rc -eq 0 -and $outNoScObj.Output -match 'MICROBIN UPLOAD: skipped; no ScreenConnect instance was found') $outNoScObj.Output
+    Check 'empty-object Instances ({}) never contacts MicroBin' ((Read-MicroBinLog $srvNoSc.Log).Count -eq 0) $outNoScObj.Output
+
     # ---- 13. -RunPath convenience mode ------------------------------------------
     $runRoot = Join-Path $probeRoot 'runs/direct-root'
     $null = New-Item -ItemType Directory -Path $runRoot -Force
