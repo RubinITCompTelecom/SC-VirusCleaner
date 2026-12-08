@@ -6,7 +6,10 @@
     "remove-screenconnect.ps1 is DRY-RUN by default; pass -Execute to act.",
     "OWNER POLICY: only ScreenConnect instances may appear here. AnyDesk/",
     "TeamViewer/RustDesk/all other products are detect/report-only and must",
-    "NOT be listed in ScreenConnectInstances or anywhere removal acts."
+    "NOT be listed in ScreenConnectInstances or anywhere removal acts.",
+    "ScreenConnectInstallerFiles: ScreenConnect installer files found in user",
+    "Downloads/Desktop/Documents/Temp folders. Removal re-checks each (inside a",
+    "user folder, same SHA256, still ScreenConnect) and moves it to quarantine."
   ],
   "GeneratedUtc": "yyyy-MM-dd HH:mm:ss",
   "ComputerName": "HOSTNAME",
@@ -31,6 +34,20 @@
       "DisplayVersion": "23.5.1",
       "Publisher": "ConnectWise",
       "InstallDate": "20230115"
+    }
+  ],
+  "ScreenConnectInstallerFiles": [
+    {
+      "Path": "C:\\Users\\jdoe\\Downloads\\ScreenConnect.ClientSetup.exe",
+      "Owner": "jdoe",
+      "Folder": "Downloads",
+      "SizeBytes": 5874120,
+      "ModifiedUtc": "2026-12-01 14:02:11",
+      "Sha256": "<SHA256 the review saw; removal refuses the file if it changed>",
+      "MatchedBy": "file name",
+      "SignatureStatus": "Valid",
+      "SignerSubject": "CN=\"ConnectWise, LLC\", O=\"ConnectWise, LLC\"",
+      "ProductName": "ScreenConnect | ScreenConnect Client Setup"
     }
   ]
 }

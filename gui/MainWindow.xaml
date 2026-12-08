@@ -497,7 +497,7 @@
 
     <!-- footer -->
     <TextBlock Grid.Row="4" HorizontalAlignment="Center" Margin="0,8,0,0" FontSize="11.5" Foreground="{DynamicResource Brush.Subtle}">
-      <Run Text="Brought to you by "/><Hyperlink x:Name="LinkRubinIt" NavigateUri="https://rubinit.net" Foreground="{DynamicResource Brush.Primary}">Rubinit.net</Hyperlink><Run Text=" in conjunction with "/><Hyperlink x:Name="LinkPupontech" NavigateUri="https://pupontech.com" Foreground="{DynamicResource Brush.Primary}">pupontech.com</Hyperlink>
+      <Run Text="Brought to you by "/><Hyperlink x:Name="LinkRubinIt" NavigateUri="https://rubinit.net" Foreground="{DynamicResource Brush.Primary}">Rubinit.net</Hyperlink><Run Text=" in conjunction with "/><Hyperlink x:Name="LinkPupontech" NavigateUri="https://pupontech.com" Foreground="{DynamicResource Brush.Primary}">pupontech.com</Hyperlink><Run Text="   |   Also see "/><Hyperlink x:Name="LinkRatBlocker" NavigateUri="https://github.com/pupontech/remote-access-tool-blocker" Foreground="{DynamicResource Brush.Primary}">Remote Access Tool Blocker</Hyperlink>
     </TextBlock>
   </Grid>
 </Window>

@@ -111,7 +111,7 @@ $controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot','StepperHos
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
-'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'RootGrid', 'HeaderCard', 'StatusCard',
+'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'LinkRatBlocker', 'RootGrid', 'HeaderCard', 'StatusCard',
 'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint', 'PowerWarning', 'PowerWarningTitle', 'PowerWarningDetail'
 $missing = @()
 foreach ($n in $controlNames) {
@@ -569,6 +569,7 @@ function Get-RemovalPlanText {
         $tag = $(if ($keep -contains $i.Identifier.ToLowerInvariant()) { 'KEEP   ' } else { 'REMOVE ' })
         $lines += ($tag + $(if ($i.Relay) { $i.Relay } else { '(no relay host)' }) + '   ' + $i.Identifier)
     }
+    foreach ($p in @($view.InstallerFiles)) { $lines += ('REMOVE  installer file   ' + $p) }
     return ($lines -join "`r`n")
 }
 
@@ -747,6 +748,17 @@ function Show-Findings {
         [void]$ui.CardsHost.Children.Add($hint)
     }
     foreach ($inst in $view.Instances) { [void]$ui.CardsHost.Children.Add((New-InstanceCard -Inst $inst -Total $n -Choose:$Choose)) }
+    if (@($view.InstallerFiles).Count -gt 0) {
+        $ih = New-Object System.Windows.Controls.TextBlock
+        $ih.Text = 'ScreenConnect installer files in user folders: ' + @($view.InstallerFiles).Count + ' (moved to quarantine with the removal)'
+        $ih.FontWeight = 'SemiBold'; $ih.TextWrapping = 'Wrap'; $ih.Margin = New-Object System.Windows.Thickness(0, 6, 0, 4)
+        [void]$ui.CardsHost.Children.Add($ih)
+        foreach ($p in @($view.InstallerFiles)) {
+            $it = New-Object System.Windows.Controls.TextBlock
+            $it.Text = $p; $it.TextWrapping = 'Wrap'; $it.Foreground = Get-Brush 'Muted'; $it.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            [void]$ui.CardsHost.Children.Add($it)
+        }
+    }
     if ($view.ParseIssueCount -gt 0) {
         $pi = New-Object System.Windows.Controls.TextBlock
         $pi.Text = 'Parse problems: ' + $view.ParseIssueCount + ' (see the report).'; $pi.Foreground = Get-Brush 'DangerFg'; $pi.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
@@ -1558,7 +1570,7 @@ $win.add_DpiChanged({ Update-TextMode })
 
 # Footer links open in the technician's normal browser: handed to Explorer, so the browser does not
 # inherit this window's administrator rights.
-foreach ($link in $ui.LinkRubinIt, $ui.LinkPupontech) {
+foreach ($link in $ui.LinkRubinIt, $ui.LinkPupontech, $ui.LinkRatBlocker) {
     $link.add_RequestNavigate({
             param($s, $e)
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $e.Uri.AbsoluteUri + '"') } catch { }
