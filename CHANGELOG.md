@@ -1,7 +1,13 @@
 # Changelog
 
-Semantic versions. The deploy zip is named `screenconnect-cleanup-v<VER>.zip`
-and carries a `VERSION` file so each build is self-identifying.
+Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
+`screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+
+## [Unreleased] - Renamed to SC-VirusCleaner
+- Name: the tool is now **SC-VirusCleaner** (was ScreenConnect Cleanup). Window title, console banners, launcher titles, restore point descriptions, BITS job names, README and current docs use the new name. Older changelog entries and work-log docs keep the old name.
+- Package: the release zip and its top folder are now `SC-VirusCleaner-v<VER>.zip` / `SC-VirusCleaner\`. `install-latest.ps1` installs to `Desktop\SC-VirusCleaner\<version>\` and still accepts a release with the old `screenconnect-cleanup-v*.zip` name and folder, so it keeps working until the next release is cut.
+- GitHub: links point to `pupontech/SC-VirusCleaner`. The mirror workflow runs under both the old and new source repo names. The RubinITCompTelecom mirror keeps its name.
+- Unchanged on purpose: script file names, the `C:\RIT-SCC` work folder, `Invoke-Scc*` function names and the hidden MicroBin report marker, so earlier runs, resumes and reports still match.
 
 ## [1.8.13-beta.5] - 2026-12-07 - MicroBin upload only when ScreenConnect is found
 - Report sharing: `Submit-ConnectWiseReport.ps1` now uploads to MicroBin only when at least one ScreenConnect instance is found (`ScreenConnect.Instances` non-empty). When no ScreenConnect instance is found, the local `connectwise-report.zip` is still created, MicroBin is not contacted (`MICROBIN UPLOAD: skipped; no ScreenConnect instance was found`), and `report.html` is left unannotated. Also handles PowerShell 5.1 empty-object `{}` JSON serialization for empty arrays.

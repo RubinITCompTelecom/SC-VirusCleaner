@@ -203,7 +203,7 @@ function Invoke-RestorePoint {
         return $false
     }
 
-    $point = Invoke-SccRestorePoint -Description 'RIT-SCC ScreenConnect cleanup - preflight' -IsElevated $true
+    $point = Invoke-SccRestorePoint -Description 'RIT-SCC SC-VirusCleaner - preflight' -IsElevated $true
     foreach ($line in @($point.LogLines)) {
         switch ($line.Level) {
             'Error' { Write-StageFail $line.Text }

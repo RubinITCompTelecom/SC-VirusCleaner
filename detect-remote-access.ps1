@@ -1,5 +1,5 @@
 <#
-  detect-remote-access.ps1  -  ScreenConnect cleanup detector (v1.7.37)
+  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.37)
 
   Read-only. Detects remote-access agents on this machine, with a deep module
   for ScreenConnect / ConnectWise Control that tries to extract the INSTANCE

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a clean deploy bundle: scripts + docs only, no Sysinternals binaries.
-# Output: <parent>/screenconnect-cleanup-deploy.zip
+# Output: <parent>/SC-VirusCleaner-deploy.zip
 #
 # tools/Get-ToolPack.ps1 (Sysinternals) and tools/Get-AVTools.ps1 (AV scanner
 # stager) are bundled when present; both are committed to the repo. Get-AVTools
@@ -9,7 +9,7 @@
 set -euo pipefail
 PYTHON="${PYTHON:-python3}"
 SRC="$(cd "$(dirname "$0")" && pwd)"
-OUT_BASE="$(dirname "$SRC")/screenconnect-cleanup"
+OUT_BASE="$(dirname "$SRC")/SC-VirusCleaner"
 # Refuse dirty/untracked input before touching an existing artifact.
 if [ -n "$(git -C "$SRC" status --porcelain --untracked-files=all)" ]; then
   echo 'ERROR: a clean committed checkout is required for bundle provenance.' >&2
@@ -24,10 +24,10 @@ git -C "$SRC" archive "$SOURCE_SHA" | tar -x -C "$INPUT"
 SRC="$INPUT"
 VER="$(tr -d '[:space:]' < "$SRC/VERSION")"
 OUT="${OUT_BASE}-v${VER}.zip"
-# Package layout: screenconnect-cleanup/START-HERE-GUI.bat is the only file at the top (a small
-# launcher, packaging/START-HERE-GUI.bat); everything else goes into screenconnect-cleanup/files/
+# Package layout: SC-VirusCleaner/START-HERE-GUI.bat is the only file at the top (a small
+# launcher, packaging/START-HERE-GUI.bat); everything else goes into SC-VirusCleaner/files/
 # in the repository's own relative layout, so the scripts find each other exactly as in the repo.
-PKG="$STAGE/screenconnect-cleanup"
+PKG="$STAGE/SC-VirusCleaner"
 D="$PKG/files"
 mkdir -p "$D/tools"
 
@@ -91,14 +91,14 @@ cp "$SRC/packaging/START-HERE-GUI.bat" "$PKG/START-HERE-GUI.bat"
 import sys, zipfile, os, hashlib
 out, stage = sys.argv[1], sys.argv[2]
 sha, version = sys.argv[3], sys.argv[4]
-bundle = os.path.join(stage, 'screenconnect-cleanup')
+bundle = os.path.join(stage, 'SC-VirusCleaner')
 files_dir = os.path.join(bundle, 'files')
 if len(sha) != 40:
     raise SystemExit('A full source commit is required for package provenance.')
 # Build info and the manifest live in files/ with everything else; the manifest lists every
 # other file by its path in the package (START-HERE-GUI.bat, files/...).
 with open(os.path.join(files_dir, 'BUILD-INFO.txt'), 'w', encoding='ascii', newline='\n') as f:
-    f.write('ScreenConnect Cleanup ' + version + '\nSource commit: ' + sha + '\n')
+    f.write('SC-VirusCleaner ' + version + '\nSource commit: ' + sha + '\n')
     f.write('Owner live Windows acceptance required. See CHANGELOG.md and DEPLOY.md.\n')
 members = []
 for root, dirs, files in os.walk(bundle):

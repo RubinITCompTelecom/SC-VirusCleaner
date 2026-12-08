@@ -242,7 +242,7 @@ try {
     Check ($off.Out -match 'OFFLINE HALF FINISHED') 'offline prints the next-step banner'
     Check (([regex]::Matches($off.Out, 'report\.html would be opened')).Count -eq 1) 'offline opens exactly one report (the final report.html of this run)'
     # Offline screen: its own steps 1-7 only, nothing about the online half's steps.
-    Check ($off.Out -match 'SCREENCONNECT CLEANUP - OFFLINE') 'offline banner names the offline run'
+    Check ($off.Out -match 'SC-VIRUSCLEANER - OFFLINE') 'offline banner names the offline run'
     foreach ($s in 'STEP 1/7: Preflight', 'STEP 2/7: Before snapshot', 'STEP 3/7: Remote-access detection', 'STEP 4/7: Review/remove ScreenConnect', 'STEP 5/7: Persistence inventory and review', 'STEP 5b/7: Open review windows', 'STEP 6/7: Optional power-options repair', 'STEP 7/7: Report') {
         Check ($off.Out.Contains($s)) ('offline shows "' + $s + '"')
     }
@@ -299,7 +299,7 @@ try {
     }
     Check (@(Get-ChildItem -LiteralPath $h.Rit -Directory).Count -eq 1) 'online continued the same run folder (no new one)'
     Check (Test-Path -LiteralPath (Join-Path $runs[0].FullName 'phase-online.json')) 'online wrote phase-online.json'
-    Check ($on.Out -match 'SCREENCONNECT CLEANUP - ONLINE') 'online banner names the online run'
+    Check ($on.Out -match 'SC-VIRUSCLEANER - ONLINE') 'online banner names the online run'
     Check ($on.Out.Contains('-- 2a: KVRT --') -and $on.Out.Contains('-- 2c: Malwarebytes --') -and -not $on.Out.Contains('-- 6a:')) 'online scanner sub-steps are 2a-2c'
     foreach ($s in 'STEP 1/5: Download the tool pack', 'STEP 2/5: Antivirus scans', 'STEP 3/5: Persistence check again, after the scans', 'STEP 3b/5: Open review windows', 'STEP 4/5: Uninstall third-party AV', 'STEP 5/5: Share the report') {
         Check ($on.Out.Contains($s)) ('online shows "' + $s + '"')

@@ -264,7 +264,7 @@ One window, about 1100 x 700, resizable, usable at 1366 x 768. English only.
 
 ```text
 +----------------------------------------------------------------------------+
-| ScreenConnect Cleanup  v<VERSION>     PC: <name>     Mode: Offline half    |
+| SC-VirusCleaner  v<VERSION>     PC: <name>     Mode: Offline half    |
 | Run: C:\RIT-SCC\<PC>-<id>   [Open folder]                                  |
 +----------------+-----------------------------------------------------------+
 | 1 Tools     ok |                                                           |

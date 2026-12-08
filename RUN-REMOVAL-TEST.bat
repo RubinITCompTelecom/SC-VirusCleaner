@@ -21,7 +21,7 @@ set "SCC_DP0=%~dp0"
 set "SCC_F0=%~f0"
 set "SCC_ARG1=%~1"
 setlocal EnableDelayedExpansion
-title ScreenConnect Cleanup Tool - REMOVAL TEST
+title SC-VirusCleaner - REMOVAL TEST
 
 rem ---- Self-elevate: at most ONE UAC prompt, decided by the real admin token --
 rem The script path travels via the SCC_SELF environment variable so that

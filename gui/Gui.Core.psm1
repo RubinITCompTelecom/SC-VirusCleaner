@@ -1,5 +1,5 @@
 <#
-  Gui.Core.psm1 - the logic behind the ScreenConnect Cleanup GUI. NO WPF TYPES HERE.
+  Gui.Core.psm1 - the logic behind the SC-VirusCleaner GUI. NO WPF TYPES HERE.
 
   The GUI is a third front end, not a third engine (docs/14-gui-architecture.md, rule 1).
   Everything in this module either

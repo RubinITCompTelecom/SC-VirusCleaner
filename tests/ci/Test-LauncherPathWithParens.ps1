@@ -1,6 +1,6 @@
 <#
   Regression: START-HERE.bat must run from a folder whose name contains
-  parentheses - the "screenconnect-cleanup-v1.8.8 (1)" folder Windows Explorer
+  parentheses - the "SC-VirusCleaner-v1.8.8 (1)" folder Windows Explorer
   creates when the same ZIP is extracted twice.
 
   Why it broke: cmd expands %~dp0 / %~f0 at PARSE time, so a ( or ) inside the
@@ -91,7 +91,7 @@ try {
         Write-Host ('FAIL: cmd parse error from the paren path:' + [Environment]::NewLine + $text) -ForegroundColor Red
         exit 1
     }
-    if ($text -notmatch 'SCREENCONNECT CLEANUP - guided run') {
+    if ($text -notmatch 'SC-VIRUSCLEANER - guided run') {
         Write-Host ('FAIL: launcher never reached its banner from "' + (Split-Path -Leaf $work) + '"' + [Environment]::NewLine + '--- captured output ---' + [Environment]::NewLine + $text) -ForegroundColor Red
         exit 1
     }

@@ -143,7 +143,7 @@ foreach ($name in $launchers) {
     # written inside an if/for ( ... ) block, a ( or ) in the expanded value ends
     # the block early and the batch aborts with no message and no UAC prompt
     # (observed with the folder Windows creates on a second extract:
-    # "screenconnect-cleanup-v1.8.8 (1)"). Any line that needs the launcher's own
+    # "SC-VirusCleaner-v1.8.8 (1)"). Any line that needs the launcher's own
     # path must therefore reference a value captured BEFORE delayed expansion is
     # enabled (set "SCC_DP0=%~dp0" / SCC_F0 / SCC_ARG1 / SCC_ARGS) as !VAR!.
     $batLines = $bat -split "\r?\n"
