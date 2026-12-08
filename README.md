@@ -29,6 +29,12 @@ customer's own IT), removes the ones you choose, moves any ScreenConnect install
 Downloads, Desktop, Documents or Temp folder to quarantine, checks what else was left behind to start up with
 Windows, runs the AV scanners for any other malware, and writes a report.
 
+**After the cleanup, keep it from coming back.** Use this tool together with
+[Remote Access Tool Blocker](https://github.com/pupontech/remote-access-tool-blocker). It blocks
+ScreenConnect, AnyDesk, TeamViewer, RustDesk and about 50 other remote-access tools with Windows App
+Control rules, so the scammer cannot simply talk the user into installing another one. Check first that
+the customer does not rely on one of those tools for their own IT support. The window's header links to it.
+
 ---
 
 ```powershell
