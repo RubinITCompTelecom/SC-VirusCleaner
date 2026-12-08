@@ -990,7 +990,7 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
+        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1002,6 +1002,8 @@ function Get-GuiFindingsView {
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
     $view.HistoricalCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Historical')).Count
+    # ScreenConnect installer files in user folders: always quarantined with the removal, never kept.
+    $view.InstallerFiles = @(ConvertTo-GuiItems (Get-GuiProp $sc 'InstallerFiles') | ForEach-Object { [string](Get-GuiProp $_ 'Path') } | Where-Object { $_ })
 
     $items = New-Object System.Collections.ArrayList
     $n = 0

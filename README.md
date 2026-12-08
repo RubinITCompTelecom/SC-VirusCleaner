@@ -28,7 +28,8 @@ you"), which installs ScreenConnect connected to the scammer's server.
 **Antivirus will not catch it.** ScreenConnect is a legitimate, signed program that IT companies use
 every day, so no AV treats it as a virus. This tool finds every ScreenConnect instance, shows **which
 relay server each one calls home to** (the only reliable way to tell the scammer's copy from the
-customer's own IT), removes the ones you choose, checks what else was left behind to start up with
+customer's own IT), removes the ones you choose, moves any ScreenConnect installer left in a user's
+Downloads, Desktop, Documents or Temp folder to quarantine, checks what else was left behind to start up with
 Windows, runs the AV scanners for any other malware, and writes a report.
 
 ---
@@ -153,7 +154,7 @@ the user can tamper with it between the two halves):
 | `report.html` | The investigation report (also copied to the Desktop). Instances, relay hosts, install dates, startup items found, before/after diff, scanner results, a credential-reset checklist. |
 | `report-after-scans.html` | Online half: the report rebuilt after the scanners. This is the one that is shared. |
 | `connectwise-report.zip` | Sanitized package (report JSON, technician summary, manifest) for the ConnectWise Trust Center. **Never sent automatically.** |
-| `quarantine\...`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. |
+| `quarantine\...`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. ScreenConnect installer files found in users' Downloads, Desktop, Documents and Temp folders go to `quarantine\installer-files\`. |
 | `detect\`, snapshots, `logs\` | Raw evidence, before/after snapshots and every step's log. |
 
 **Sharing (your choice).** The Online choice has a tick box, *Share the sanitized report*, ticked by

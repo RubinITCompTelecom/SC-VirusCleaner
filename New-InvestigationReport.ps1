@@ -254,11 +254,13 @@ $scInstances    = @()
 $scParseIssues  = @()
 $scHistorical   = @()
 $scRawFiles     = @()
+$scInstallerFiles = @()
 if ($null -ne $scResult) {
     $scInstances   = @(Get-Items (Get-Prop $scResult 'Instances'))
     $scParseIssues = @(Get-Items (Get-Prop $scResult 'ParseIssues'))
     $scHistorical  = @(Get-Items (Get-Prop $scResult 'Historical'))
     $scRawFiles    = @(Get-Items (Get-Prop $scResult 'RawFilesSaved'))
+    $scInstallerFiles = @(Get-Items (Get-Prop $scResult 'InstallerFiles'))
 }
 
 $otherHitTotal = 0
@@ -649,6 +651,29 @@ if ($null -eq $scResult) {
     $keptNote = ''
     if ($keptShown -gt 0) { $keptNote = " - $keptShown kept as legitimate" }
     $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances ($scCount$keptNote)</h2>$cards</section>"
+}
+
+# ScreenConnect installer files left in user folders (Downloads, Desktop,
+# Documents, Temp). Removal moves them to quarantine with the instances.
+if ($scInstallerFiles.Count -gt 0) {
+    $rows = ''
+    foreach ($f in $scInstallerFiles) {
+        $sig = [string](Get-Prop $f 'SignatureStatus')
+        $signer = Get-Prop $f 'SignerSubject'
+        if ($signer) { $sig += ' (' + $signer + ')' }
+        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-installers'><h2>ScreenConnect installer files in user folders ($($scInstallerFiles.Count))</h2>
+<p class='muted'>Installer or client files found in Downloads, Desktop, Documents or Temp. An approved removal moves them to quarantine (never deleted); see the removal manifest for what happened to each.</p>
+<div class="table-scroll">
+<table class="data-table">
+  <thead><tr><th>Path</th><th>User</th><th>Found by</th><th>Signature</th><th>Modified (UTC)</th><th>SHA256</th></tr></thead>
+  <tbody>$rows</tbody>
+</table>
+</div>
+</section>
+"@
 }
 
 # ---------------------------------------------------------------------------

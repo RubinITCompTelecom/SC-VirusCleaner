@@ -189,17 +189,27 @@ Write-Line "Reviewing: $FindingsJson" 'Cyan'
 $findings = Get-Content -LiteralPath $FindingsJson -Raw | ConvertFrom-Json
 $sc = Get-Prop $findings 'ScreenConnect'
 $instances = @()
+# ScreenConnect installer files left in user folders (Downloads, Desktop,
+# Documents, Temp). They are never "kept": a leftover installer is not an
+# installed support agent. They are quarantined with the instances.
+$installerFiles = @()
 if ($sc) {
     $raw = Get-Prop $sc 'Instances'
     $instances = Get-JsonItems $raw
+    $installerFiles = Get-JsonItems (Get-Prop $sc 'InstallerFiles')
 }
 
-if ($instances.Count -eq 0) {
+if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0) {
     Write-Line "No live ScreenConnect instances in these findings - nothing to remove." 'Green'
     exit 0
 }
 
 $selectMode = ([bool]$SelectKeep) -or (@($KeepIdentifier | Where-Object { $_ }).Count -gt 0)
+if ($instances.Count -eq 0) {
+    # Only installer files were found: there is no instance to keep.
+    if ($selectMode) { Write-Line "No installed ScreenConnect instance to keep; only installer files were found." 'Gray' }
+    $selectMode = $false
+}
 # -AskKeep shows the numbered, detailed list up front so the answer is an informed one.
 $detailedList = $selectMode -or [bool]$AskKeep
 
@@ -237,10 +247,20 @@ foreach ($inst in $instances) {
     }
 }
 
+if ($installerFiles.Count -gt 0) {
+    Write-Line ""
+    Write-Line ("Found " + $installerFiles.Count + " ScreenConnect installer file(s) in user folders.") 'White'
+    foreach ($installerFile in $installerFiles) {
+        Write-Line ("    - " + (Get-Prop $installerFile 'Path')) 'Gray'
+        $matchedBy = Get-Prop $installerFile 'MatchedBy'
+        if ($matchedBy) { Write-Line ("        Found by: " + $matchedBy) 'Gray' }
+    }
+}
+
 # --- Offline launcher: is any of them supposed to be there? -----------------------
 # Only reached when instances were found. y/yes = select mode; anything else (Enter,
 # n, end of input) = remove all, exactly as without -AskKeep.
-if ($AskKeep -and -not $selectMode) {
+if ($AskKeep -and -not $selectMode -and $instances.Count -gt 0) {
     Write-Line ""
     Write-Line "Is any of these SUPPOSED to be there, for example the customer's own support agent?" 'Cyan'
     Write-Host 'Keep any ScreenConnect? y = choose which ones to keep, Enter = remove all [y/N]' -NoNewline
@@ -322,7 +342,7 @@ if (-not $WorkDir) {
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd_HHmmss')
     $WorkDir = Join-Path 'C:\RIT-SCC' ($env:COMPUTERNAME + '-' + $stamp)
 }
-if ($selectMode -and $removeInstances.Count -eq 0) {
+if ($selectMode -and $removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0) {
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Every detected instance was kept - nothing to remove. Recorded in kept-instances.json." 'Green'
@@ -336,9 +356,11 @@ if ($selectMode -and $removeInstances.Count -eq 0) {
 Write-Line ""
 if ($selectMode) {
     Write-Line ($removeInstances.Count.ToString() + " ScreenConnect instance(s) will be removed on 'y' (" + $keptInstances.Count + " kept).") 'Yellow'
+    if ($installerFiles.Count -gt 0) { Write-Line ($installerFiles.Count.ToString() + " ScreenConnect installer file(s) will be quarantined on 'y'.") 'Yellow' }
     Write-Line "Files are quarantined, never deleted. Type y to remove the instances that are NOT kept."
 } else {
     Write-Line ($instances.Count.ToString() + " ScreenConnect instance(s) will be removed on 'y'.") 'Yellow'
+    if ($installerFiles.Count -gt 0) { Write-Line ($installerFiles.Count.ToString() + " ScreenConnect installer file(s) will be quarantined on 'y'.") 'Yellow' }
     Write-Line "Files are quarantined, never deleted. Type y to remove all detected instances."
 }
 # Emit the prompt text explicitly: with redirected stdin (CI, piped runs),
@@ -371,7 +393,7 @@ if (-not (Test-Path -LiteralPath $WorkDir)) {
 }
 
 $decision = 'ALL_REMOVE'
-if ($instances.Count -eq 0) { $decision = 'KEEP_ALL' }
+if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0) { $decision = 'KEEP_ALL' }
 elseif ($keptInstances.Count -gt 0) { $decision = 'PARTIAL_REMOVE' }
 
 $planPath = Join-Path $WorkDir 'plan.json'
@@ -387,6 +409,7 @@ $plan = [ordered]@{
     SourceFindingsSha256    = $sourceFindingsHash
     RemovalConfirmed        = $true
     ScreenConnectInstances  = $removeInstances
+    ScreenConnectInstallerFiles = @($installerFiles)
 }
 if ($selectMode) { $plan['KeptScreenConnectInstances'] = $keptInstances }
 Save-KeptInstances -Dir $WorkDir
