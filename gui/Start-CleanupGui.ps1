@@ -111,7 +111,7 @@ $controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot','StepperHos
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
-'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'LinkRatBlocker', 'RootGrid', 'HeaderCard', 'StatusCard',
+'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'BtnRatBlocker', 'RatBlockerPanel', 'RatBlockerTitle', 'RatBlockerText', 'RootGrid', 'HeaderCard', 'StatusCard',
 'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint', 'PowerWarning', 'PowerWarningTitle', 'PowerWarningDetail'
 $missing = @()
 foreach ($n in $controlNames) {
@@ -397,7 +397,7 @@ function New-DialogWindow {
     # Builds (does not show) one modal dialog in the window's design tokens. See Show-Dialog.
     param(
         [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = ''
+        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
     )
     $w = New-Object System.Windows.Window
     $w.Title = $Title; $w.SizeToContent = 'WidthAndHeight'; $w.MaxWidth = 660; $w.ResizeMode = 'NoResize'
@@ -430,6 +430,12 @@ function New-DialogWindow {
     $tag = @{ Checks = @{}; Text = $null; Word = $TypeWord; Gated = @() }
     $checkHost = $sp
     if (@($Checks).Count -gt 0) {
+        if ($ChecksLabel) {
+            $cl = New-Object System.Windows.Controls.TextBlock
+            $cl.Text = $ChecksLabel; $cl.FontWeight = 'SemiBold'; $cl.TextWrapping = 'Wrap'; $cl.MaxWidth = 610
+            $cl.Margin = New-Object System.Windows.Thickness(0, 14, 0, 0); $cl.Foreground = Get-Brush 'Foreground'
+            [void]$sp.Children.Add($cl)
+        }
         $checkHost = New-Object System.Windows.Controls.StackPanel
         $scroll = New-Object System.Windows.Controls.ScrollViewer
         $scroll.MaxHeight = 260; $scroll.MaxWidth = 610
@@ -515,7 +521,7 @@ function Show-Dialog {
     # (case-sensitive), so the approval is the technician's own typing, never a button alone.
     param(
         [string]$Id, [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = ''
+        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
     )
     if ($script:TestMode) {
         $t = Get-TestAnswer $Id
@@ -528,7 +534,7 @@ function Show-Dialog {
         return [pscustomobject]@{ Value = [string]$t.Value; Checks = $ticked; Text = $(if ($t.PSObject.Properties['Text']) { [string]$t.Text } else { '' }) }
     }
     $script:DlgValue = $null; $script:DlgChecks = @{}; $script:DlgText = $null
-    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -TypeWord $TypeWord
+    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -TypeWord $TypeWord -ChecksLabel $ChecksLabel
     $script:InDialog = $true
     try { [void]$w.ShowDialog() } finally { $script:InDialog = $false }
     if ($null -eq $script:DlgValue) { return $null }
@@ -562,15 +568,32 @@ function Get-PersistenceCandidateChecks {
 
 function Get-RemovalPlanText {
     # The exact instances the confirmation covers: what the findings say, minus what the technician marked KEEP.
-    $view = Get-GuiFindingsView -Path $script:Session.FindingsJson
+    # Installer files are not listed here: the confirmation shows them as tick boxes (Get-InstallerFileChecks).
+    param($View)
+    if (-not $View) { $View = Get-GuiFindingsView -Path $script:Session.FindingsJson }
     $keep = @($script:Session.Answers['KeepIdentifiers'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
     $lines = @()
-    foreach ($i in $view.Instances) {
+    foreach ($i in $View.Instances) {
         $tag = $(if ($keep -contains $i.Identifier.ToLowerInvariant()) { 'KEEP   ' } else { 'REMOVE ' })
         $lines += ($tag + $(if ($i.Relay) { $i.Relay } else { '(no relay host)' }) + '   ' + $i.Identifier)
     }
-    foreach ($p in @($view.InstallerFiles)) { $lines += ('REMOVE  installer file   ' + $p) }
     return ($lines -join "`r`n")
+}
+
+function Get-InstallerFileChecks {
+    # One tick box per ScreenConnect installer file, all ticked (= quarantine). Key = the file's number in
+    # the findings list, which is the number Invoke-ReviewAndRemove.ps1 expects after "y skip".
+    param($View)
+    return @(@($View.InstallerFiles) | ForEach-Object { [pscustomobject]@{ Key = ('InstallerFile' + $_.Number); Text = $_.Path; Checked = $true; Number = $_.Number } })
+}
+
+function Get-RemoveConfirmAnswer {
+    # The line sent to the engine's removal question: its own y, plus "skip" and the numbers of the
+    # installer files the technician unticked (they stay where they are).
+    param([string]$Accept, $FileChecks, $Ticked)
+    $skip = @(@($FileChecks) | Where-Object { -not ($Ticked -and $Ticked[$_.Key]) } | ForEach-Object { [int]$_.Number })
+    if ($skip.Count -eq 0) { return $Accept }
+    return ($Accept + ' skip ' + ($skip -join ','))
 }
 
 function Resolve-Prompt {
@@ -603,10 +626,21 @@ function Resolve-Prompt {
             if ($r) { $send = $r.Value }
         }
         'RemoveConfirm' {
+            $view = Get-GuiFindingsView -Path $script:Session.FindingsJson
+            $fileChecks = @(Get-InstallerFileChecks -View $view)
+            $planText = Get-RemovalPlanText -View $view
+            $msg = @()
+            if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
+            if ($fileChecks.Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
+            $msg += 'Files are quarantined, never deleted.'
             $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' -TypeWord 'REMOVE' `
-                -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Files are quarantined, never deleted. Instances marked KEEP are not touched.' + "`r`n`r`nType REMOVE to confirm.") `
-                -Detail (Get-RemovalPlanText) -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-            if ($r -and $r.Value -eq 'ok') { $send = $row.Accept; $script:CloseLock = $true }
+                -Message (($msg -join ' ') + "`r`n`r`nType REMOVE to confirm.") `
+                -Detail $planText -Checks $fileChecks -ChecksLabel $(if ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
+                -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+            if ($r -and $r.Value -eq 'ok') {
+                $send = Get-RemoveConfirmAnswer -Accept $row.Accept -FileChecks $fileChecks -Ticked $r.Checks
+                $script:CloseLock = $true
+            }
         }
         'MbInstallDone' {
             $r = Show-Dialog -Id 'MbInstallDone' -Title 'Malwarebytes installation' -Message 'Finish the Malwarebytes installation in its own window. This step will not continue automatically. When the installation is finished, click the button below.' -Buttons @(
@@ -750,12 +784,12 @@ function Show-Findings {
     foreach ($inst in $view.Instances) { [void]$ui.CardsHost.Children.Add((New-InstanceCard -Inst $inst -Total $n -Choose:$Choose)) }
     if (@($view.InstallerFiles).Count -gt 0) {
         $ih = New-Object System.Windows.Controls.TextBlock
-        $ih.Text = 'ScreenConnect installer files in user folders: ' + @($view.InstallerFiles).Count + ' (moved to quarantine with the removal)'
+        $ih.Text = 'ScreenConnect installer files in user folders: ' + @($view.InstallerFiles).Count + ' (you choose which ones to quarantine when you confirm the removal)'
         $ih.FontWeight = 'SemiBold'; $ih.TextWrapping = 'Wrap'; $ih.Margin = New-Object System.Windows.Thickness(0, 6, 0, 4)
         [void]$ui.CardsHost.Children.Add($ih)
         foreach ($p in @($view.InstallerFiles)) {
             $it = New-Object System.Windows.Controls.TextBlock
-            $it.Text = $p; $it.TextWrapping = 'Wrap'; $it.Foreground = Get-Brush 'Muted'; $it.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            $it.Text = $p.Path; $it.TextWrapping = 'Wrap'; $it.Foreground = Get-Brush 'Muted'; $it.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
             [void]$ui.CardsHost.Children.Add($it)
         }
     }
@@ -1557,6 +1591,11 @@ function Update-CompactLayout {
         $ui.StatusCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 8) } else { New-Object System.Windows.Thickness(16, 12, 16, 12) })
         $script:Compact.Height = $short
     }
+    # The Remote Access Tool Blocker panel in the header. Short window: the sentence goes. Narrow window:
+    # only the button stays, named after the tool, so the PC / mode line next to it does not wrap.
+    $ui.RatBlockerText.Visibility = $(if ($narrow -or $short) { 'Collapsed' } else { 'Visible' })
+    $ui.RatBlockerTitle.Visibility = $(if ($narrow) { 'Collapsed' } else { 'Visible' })
+    $ui.BtnRatBlocker.Content = $(if ($narrow) { 'Remote Access Tool Blocker ' } else { 'Get the blocker ' }) + [char]0x2197
 }
 function Update-TextMode {
     # Display text is sharpest at 100%; at higher scales Ideal text looks better. Follows the monitor.
@@ -1570,13 +1609,18 @@ $win.add_DpiChanged({ Update-TextMode })
 
 # Footer links open in the technician's normal browser: handed to Explorer, so the browser does not
 # inherit this window's administrator rights.
-foreach ($link in $ui.LinkRubinIt, $ui.LinkPupontech, $ui.LinkRatBlocker) {
+foreach ($link in $ui.LinkRubinIt, $ui.LinkPupontech) {
     $link.add_RequestNavigate({
             param($s, $e)
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $e.Uri.AbsoluteUri + '"') } catch { }
             $e.Handled = $true
         })
 }
+# The header's Remote Access Tool Blocker button: same rule, its page opens through Explorer.
+$ui.BtnRatBlocker.add_Click({
+        param($s, $e)
+        try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + [string]$s.Tag + '"') } catch { }
+    })
 
 function Save-WindowPng {
     # Test hook: render THIS window's own visual tree to a PNG (never a screen capture).

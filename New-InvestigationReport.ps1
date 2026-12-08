@@ -656,15 +656,33 @@ if ($null -eq $scResult) {
 # ScreenConnect installer files left in user folders (Downloads, Desktop,
 # Documents, Temp). Removal moves them to quarantine with the instances.
 if ($scInstallerFiles.Count -gt 0) {
+    # Installer files the technician chose to leave in place (kept-instances.json LeftInstallerFiles).
+    $leftPaths = @{}
+    if ($KeptInstances -and (Test-Path -LiteralPath $KeptInstances)) {
+        try {
+            $leftDoc = (Get-Content -LiteralPath $KeptInstances -Raw) | ConvertFrom-Json
+            foreach ($lf in @(Get-Items (Get-Prop $leftDoc 'LeftInstallerFiles'))) {
+                $lp = [string](Get-Prop $lf 'Path')
+                if ($lp) { $leftPaths[$lp.ToLowerInvariant()] = $true }
+            }
+        } catch { }
+    }
+    $leftShown = 0
     $rows = ''
     foreach ($f in $scInstallerFiles) {
         $sig = [string](Get-Prop $f 'SignatureStatus')
         $signer = Get-Prop $f 'SignerSubject'
         if ($signer) { $sig += ' (' + $signer + ')' }
-        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
+        $fp = [string](Get-Prop $f 'Path')
+        $leftTag = ''
+        if ($fp -and $leftPaths.ContainsKey($fp.ToLowerInvariant())) {
+            $leftShown++
+            $leftTag = "<br><strong class='warn-line'>LEFT IN PLACE by the technician (not quarantined)</strong>"
+        }
+        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))$leftTag</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
     }
     $scSectionHtml += @"
-<section id='screenconnect-installers'><h2>ScreenConnect installer files in user folders ($($scInstallerFiles.Count))</h2>
+<section id='screenconnect-installers'><h2>ScreenConnect installer files in user folders ($($scInstallerFiles.Count)$(if ($leftShown -gt 0) { ' - ' + $leftShown + ' left in place' }))</h2>
 <p class='muted'>Installer or client files found in Downloads, Desktop, Documents or Temp. An approved removal moves them to quarantine (never deleted); see the removal manifest for what happened to each.</p>
 <div class="table-scroll">
 <table class="data-table">

@@ -9,7 +9,10 @@
     "NOT be listed in ScreenConnectInstances or anywhere removal acts.",
     "ScreenConnectInstallerFiles: ScreenConnect installer files found in user",
     "Downloads/Desktop/Documents/Temp folders. Removal re-checks each (inside a",
-    "user folder, same SHA256, still ScreenConnect) and moves it to quarantine."
+    "user folder, same SHA256, still ScreenConnect) and moves it to quarantine.",
+    "LeftInstallerFiles (optional, 1.8.13-beta.7): installer files the technician chose",
+    "to leave in place at the confirmation (y skip 2,3). Not in ScreenConnectInstallerFiles,",
+    "never touched by removal; also written to kept-instances.json for the report."
   ],
   "GeneratedUtc": "yyyy-MM-dd HH:mm:ss",
   "ComputerName": "HOSTNAME",

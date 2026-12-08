@@ -189,7 +189,8 @@ try {
     Check ($guiCode -match 'SystemParameters\]::WorkArea') 'the window size comes from the screen work area, never larger than the screen'
     Check ($xaml -match 'x:Name="LinkRubinIt"[^>]*NavigateUri="https://rubinit\.net"' -and $xaml -match 'x:Name="LinkPupontech"[^>]*NavigateUri="https://pupontech\.com"') 'the footer links to https://rubinit.net and https://pupontech.com'
     Check ($xaml -match 'Brought to you by' -and $xaml -match 'in conjunction with') 'the footer reads "Brought to you by Rubinit.net in conjunction with pupontech.com"'
-    Check ($xaml -match 'x:Name="LinkRatBlocker"[^>]*NavigateUri="https://github\.com/pupontech/remote-access-tool-blocker"' -and $guiCode -match 'LinkRatBlocker\)') 'the footer links to the Remote Access Tool Blocker project and opens it in the browser'
+    Check ($xaml -match '(?s)x:Name="RatBlockerPanel".*x:Name="BtnRatBlocker"[^>]*Tag="https://github\.com/pupontech/remote-access-tool-blocker"' -and $guiCode -match '\$ui\.BtnRatBlocker\.add_Click' -and $guiCode -match "explorer\.exe' -ArgumentList \('`"' \+ \[string\]\`$s\.Tag") 'the header has a Remote Access Tool Blocker button that opens its project page through Explorer'
+    Check ($xaml -match '(?s)x:Name="HeaderCard".*x:Name="RatBlockerPanel".*x:Name="BtnOpenRitRoot"' -and $xaml -notmatch 'LinkRatBlocker') 'the blocker sits in the header between the title and the RIT-SCC folder button, not in the footer'
     Check ($guiCode -match 'add_RequestNavigate') 'the footer links open in the browser'
     $small = Invoke-Window 'scale-small' 'Detect' @{} -ExtraArgs @('-TestSize', '910x480')
     if (-not $small.State) { Check $false 'the small-screen window wrote its result file' }

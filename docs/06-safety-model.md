@@ -66,6 +66,11 @@ one time we are wrong.
 > junction or link on its path, have the reviewed SHA-256 and still be identified as
 > ScreenConnect. It is moved to `quarantine\installer-files\`; a file that cannot be moved now
 > is reported as failed, never queued for reboot.
+> Since 1.8.13-beta.7 the technician can leave chosen installer files where they are: the removal
+> confirmation accepts `y skip 2,3` (the window shows the files as tick boxes, all ticked, and
+> sends that answer for the unticked ones). Those files are taken out of the plan before the
+> removal engine sees it and recorded as `LeftInstallerFiles` in `plan.json` and
+> `kept-instances.json`; the report marks them LEFT IN PLACE.
 
 ### 4. Restore point + registry export before the first change
 Default on. `-np` waives only a failed System Restore-point creation; a failed
