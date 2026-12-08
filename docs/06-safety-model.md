@@ -56,7 +56,7 @@ one time we are wrong.
 > and every move is logged in `av-uninstall-results.json`. `-NoLeftoverSweep`
 > disables it.
 
-> ScreenConnect installer files (added after 1.8.13-beta.5) follow it too. Detection looks in every
+> ScreenConnect installer files (1.8.13-beta.6) follow it too. Detection looks in every
 > user profile's Downloads, Desktop, Documents and Temp folder (plus Public's, and a
 > Desktop/Documents/Downloads redirected on a local drive) for an .exe/.msi whose name says
 > ScreenConnect, or that is ConnectWise-signed AND whose product data says ScreenConnect
