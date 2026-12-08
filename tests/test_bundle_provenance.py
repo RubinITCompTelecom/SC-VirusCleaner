@@ -33,7 +33,7 @@ class BundleProvenanceTests(unittest.TestCase):
         self.git("commit", "-qm", "immutable fixture")
         self.sha = self.git("rev-parse", "HEAD").strip()
         self.version = (self.repo / "VERSION").read_text().strip()
-        self.output = self.base / f"screenconnect-cleanup-v{self.version}.zip"
+        self.output = self.base / f"SC-VirusCleaner-v{self.version}.zip"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -81,13 +81,13 @@ class BundleProvenanceTests(unittest.TestCase):
         result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output) as archive:
-            self.assertNotIn("screenconnect-cleanup/files/docs/ignored-fixture.log", archive.namelist())
+            self.assertNotIn("SC-VirusCleaner/files/docs/ignored-fixture.log", archive.namelist())
 
     def test_clean_bundle_records_exact_ref_and_member_bytes(self):
         result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output) as archive:
-            prefix = "screenconnect-cleanup/"
+            prefix = "SC-VirusCleaner/"
             self.assertIn("Source commit: " + self.sha, archive.read(prefix + "files/BUILD-INFO.txt").decode())
             for name in archive.namelist():
                 relative = name[len(prefix):]

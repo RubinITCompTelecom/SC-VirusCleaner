@@ -294,7 +294,7 @@ function Test-ReportAsciiNoBom {
 
 function Test-ReportHasExactlyOnePasteLink {
     param([string]$Text)
-    $comment = '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report'
+    $comment = '<!-- SC-VirusCleaner: sanitized MicroBin paste of this report'
     $anchorCount = ([regex]::Matches($Text, '<a href=')).Count
     return $Text.Contains($comment) -and $Text.Contains('Sanitized paste (MicroBin)') -and $anchorCount -eq 1
 }
@@ -312,7 +312,7 @@ try {
     Check 'exactly one link block was inserted' (Test-ReportHasExactlyOnePasteLink $html1) $html1
     Check 'paste URL is visible before the report content, not buried in the footer' ($html1.IndexOf('Sanitized paste (MicroBin)') -gt $html1.IndexOf('<body>') -and $html1.IndexOf('Sanitized paste (MicroBin)') -lt $html1.IndexOf('<main>')) $html1
     Check 'original report content is preserved' ($html1.Contains('SC-MARKER-KEEP-7f3a') -and $html1.EndsWith('</html>' + "`n") -or $html1.EndsWith('</html>')) $html1
-    Check 'link block uses the report LF newline style' ($html1.Contains("`n<!-- ScreenConnect Cleanup") -and -not $html1.Contains("`r`n<!-- ScreenConnect Cleanup")) $html1
+    Check 'link block uses the report LF newline style' ($html1.Contains("`n<!-- SC-VirusCleaner") -and -not $html1.Contains("`r`n<!-- SC-VirusCleaner")) $html1
     Check 'rewritten report stays ASCII with no BOM' (Test-ReportAsciiNoBom $reportLf) $html1
 
     # ---- 2. Query-bearing paste URL is HTML-escaped (CRLF report) -----------
@@ -324,7 +324,7 @@ try {
     $html2 = Read-ReportText $reportCrlf
     Check 'ampersand in the paste URL is HTML-escaped' ($html2.Contains('href="' + $url2 + '/upload/pig-dog-cat?aa=1&amp;bb=two"')) $html2
     Check 'raw ampersand never appears in the href' (-not $html2.Contains('?aa=1&bb=')) $html2
-    Check 'link block uses the report CRLF newline style' ($html2.Contains("`r`n<!-- ScreenConnect Cleanup")) $html2
+    Check 'link block uses the report CRLF newline style' ($html2.Contains("`r`n<!-- SC-VirusCleaner")) $html2
     Check 'CRLF report stays ASCII with no BOM' (Test-ReportAsciiNoBom $reportCrlf) $html2
 
     # A later upload replaces the old URL rather than stacking stale links.

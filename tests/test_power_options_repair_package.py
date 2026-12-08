@@ -39,20 +39,20 @@ class PowerRepairPackageTests(unittest.TestCase):
             result = subprocess.run(["bash", str(source / "make-deploy-bundle.sh")],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            archives = list(Path(tmp).glob("screenconnect-cleanup-v*.zip"))
+            archives = list(Path(tmp).glob("SC-VirusCleaner-v*.zip"))
             self.assertEqual(len(archives), 1)
             with zipfile.ZipFile(archives[0]) as archive:
                 self.assertIsNone(archive.testzip())
                 for name in ("Repair-PowerOptions.ps1", "PowerOptionsRepair.Core.psm1",
                              "PowerOptionsRepair.Windows.psm1", "Write-ScannerSummary.ps1"):
                     # Everything but the top START-HERE-GUI.bat lives in files/.
-                    member = "screenconnect-cleanup/files/" + name
+                    member = "SC-VirusCleaner/files/" + name
                     self.assertIn(member, archive.namelist(), f"Required repair dependency not packaged: {name}")
                     self.assertEqual(hashlib.sha256(archive.read(member)).digest(),
                                      hashlib.sha256((repo / name).read_bytes()).digest())
                 self.assertFalse(any(name.lower().endswith((".exe", ".dll")) for name in archive.namelist()))
-                top = sorted(n[len("screenconnect-cleanup/"):] for n in archive.namelist()
-                             if "/" not in n[len("screenconnect-cleanup/"):])
+                top = sorted(n[len("SC-VirusCleaner/"):] for n in archive.namelist()
+                             if "/" not in n[len("SC-VirusCleaner/"):])
                 self.assertEqual(top, ["START-HERE-GUI.bat"], "only the GUI launcher sits at the top of the package")
 
 

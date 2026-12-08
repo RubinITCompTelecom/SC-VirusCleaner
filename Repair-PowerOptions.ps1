@@ -102,7 +102,7 @@ if ($managedDevice) {
 if ([string]::IsNullOrWhiteSpace($WorkDir)) {
     $programData = $env:ProgramData
     if ([string]::IsNullOrWhiteSpace($programData)) { $programData = Join-Path $env:SystemDrive 'ProgramData' }
-    $WorkDir = Join-Path $programData ('ScreenConnectCleanup\PowerRepair-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
+    $WorkDir = Join-Path $programData ('SC-VirusCleaner\PowerRepair-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
 }
 try {
     if (-not [System.IO.Path]::IsPathRooted($WorkDir)) { throw 'WorkDir must be an absolute local path.' }

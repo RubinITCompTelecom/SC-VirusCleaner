@@ -1,12 +1,12 @@
 <#
-  install-latest.ps1 - one-liner bootstrap for screenconnect-cleanup.
+  install-latest.ps1 - one-liner bootstrap for SC-VirusCleaner.
 
-  Downloads the latest GitHub release zip of pupontech/screenconnect-cleanup,
-  extracts it to your Desktop\ScreenConnect-Cleanup\<version>\ and launches it:
+  Downloads the latest GitHub release zip of pupontech/SC-VirusCleaner,
+  extracts it to your Desktop\SC-VirusCleaner\<version>\ and launches it:
   START-HERE-GUI.bat (the window) for releases laid out with a files\ folder,
   START-HERE.bat (the console runner) for older releases. Designed to run from a copy-paste one-liner:
 
-      irm https://raw.githubusercontent.com/pupontech/screenconnect-cleanup/main/install-latest.ps1 | iex
+      irm https://raw.githubusercontent.com/pupontech/SC-VirusCleaner/main/install-latest.ps1 | iex
 
   What it does / does not do:
     - It only: queries the GitHub API for the latest release, downloads the
@@ -17,13 +17,13 @@
     - No admin rights are needed to install. The guided runner elevates
       itself via UAC only when a step actually needs it (preflight/removal).
     - The zip is NOT hash-verified: you are trusting the release assets at
-      github.com/pupontech/screenconnect-cleanup/releases. To verify, compare
+      github.com/pupontech/SC-VirusCleaner/releases. To verify, compare
       the sha256 published in the release notes against the downloaded zip.
       When GitHub exposes an asset digest (newer releases), it is checked
       automatically and a mismatch aborts the install.
 
   Parameters (useful when running the script directly, not via iex):
-    -Destination <path>   install base folder (default: Desktop\ScreenConnect-Cleanup)
+    -Destination <path>   install base folder (default: Desktop\SC-VirusCleaner)
     -NoLaunch             do not start the launcher after installing
     -Force                overwrite/re-extract an existing <version> subfolder
                           (without it, a same-version re-run detects the
@@ -45,7 +45,7 @@ $ProgressPreference = 'SilentlyContinue'
 # (e.g. TLS 1.3), which assigning a static value would silently remove.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'pupontech/screenconnect-cleanup'
+$Repo = 'pupontech/SC-VirusCleaner'
 
 # Two release layouts exist. From 1.8.12-gui-alpha.3 on, the zip holds only
 # START-HERE-GUI.bat at the top and everything else (VERSION included) in
@@ -63,17 +63,19 @@ function Get-SccBundle {
 if (-not $Destination) {
     $desktop = [Environment]::GetFolderPath('Desktop')
     if (-not $desktop) { $desktop = Join-Path $env:USERPROFILE 'Desktop' }
-    $Destination = Join-Path $desktop 'ScreenConnect-Cleanup'
+    $Destination = Join-Path $desktop 'SC-VirusCleaner'
 }
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
 
-Write-Host "== screenconnect-cleanup bootstrap ==" -ForegroundColor Cyan
+Write-Host "== SC-VirusCleaner bootstrap ==" -ForegroundColor Cyan
 Write-Host ("  repo:       " + $Repo)
 Write-Host ("  install to: " + $Destination)
 
 # 1. Resolve the latest release and its deploy zip asset.
-$release = Invoke-RestMethod -Uri ("https://api.github.com/repos/" + $Repo + "/releases/latest") -Headers @{ 'User-Agent' = 'screenconnect-cleanup-bootstrap' } -UseBasicParsing -ErrorAction Stop
-$asset = @($release.assets | Where-Object { $_.name -like 'screenconnect-cleanup-v*.zip' })[0]
+$release = Invoke-RestMethod -Uri ("https://api.github.com/repos/" + $Repo + "/releases/latest") -Headers @{ 'User-Agent' = 'SC-VirusCleaner-bootstrap' } -UseBasicParsing -ErrorAction Stop
+# Releases up to 1.8.13-beta.5 were named screenconnect-cleanup-v*.zip; prefer the new name.
+$asset = @($release.assets | Where-Object { $_.name -like 'SC-VirusCleaner-v*.zip' })[0]
+if (-not $asset) { $asset = @($release.assets | Where-Object { $_.name -like 'screenconnect-cleanup-v*.zip' })[0] }
 if (-not $asset) { throw ("No deploy zip asset found in release " + $release.tag_name) }
 Write-Host ("  release:    " + $release.tag_name + "  (" + $asset.size + " bytes)")
 
@@ -138,12 +140,15 @@ if (Test-Path -LiteralPath $runDir) {
 $null = New-Item -ItemType Directory -Path $runDir -Force
 Expand-Archive -Path $zip -DestinationPath $runDir -Force -ErrorAction Stop
 
-# The zip nests everything under one 'screenconnect-cleanup' folder; lift the
-# contents up so the launcher lives directly in the versioned folder.
-$inner = Join-Path $runDir 'screenconnect-cleanup'
-if (Test-Path -LiteralPath $inner) {
-    Get-ChildItem -LiteralPath $inner -Force | Move-Item -Destination $runDir -Force
-    Remove-Item -LiteralPath $inner -Force
+# The zip nests everything under one 'SC-VirusCleaner' folder (releases up to
+# 1.8.13-beta.5: 'screenconnect-cleanup'); lift the contents up so the launcher
+# lives directly in the versioned folder.
+foreach ($innerName in @('SC-VirusCleaner', 'screenconnect-cleanup')) {
+    $inner = Join-Path $runDir $innerName
+    if (Test-Path -LiteralPath $inner) {
+        Get-ChildItem -LiteralPath $inner -Force | Move-Item -Destination $runDir -Force
+        Remove-Item -LiteralPath $inner -Force
+    }
 }
 
 # 5. Sanity: the bundle must be self-identifying and complete.

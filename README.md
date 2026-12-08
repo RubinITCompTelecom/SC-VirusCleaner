@@ -1,6 +1,8 @@
-# ScreenConnect Cleanup
+# SC-VirusCleaner
 
-> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/screenconnect-cleanup](https://github.com/RubinITCompTelecom/screenconnect-cleanup). Make changes in [pupontech/screenconnect-cleanup](https://github.com/pupontech/screenconnect-cleanup).
+*Formerly ScreenConnect Cleanup. Releases up to 1.8.13-beta.5 carry the old name.*
+
+> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/SC-VirusCleaner](https://github.com/RubinITCompTelecom/SC-VirusCleaner). Make changes in [pupontech/SC-VirusCleaner](https://github.com/pupontech/SC-VirusCleaner).
 
 > **Microsoft Defender may flag this tool. It is a false positive.** The tool does what malware
 > removers do: it finds and removes a remote-access program, moves files to quarantine, runs
@@ -16,7 +18,7 @@
 > **Allow on device** (or **Restore**). Do not turn Defender off. Please also report the false positive to
 > Microsoft at <https://www.microsoft.com/wdsi/filesubmission> so it stops being flagged.
 
-**BETA: 1.8.13-beta.5.** Download the [Latest beta release](https://github.com/pupontech/screenconnect-cleanup/releases/tag/v1.8.13-beta.5).
+**BETA: 1.8.13-beta.5.** Download the [Latest beta release](https://github.com/pupontech/SC-VirusCleaner/releases/tag/v1.8.13-beta.5).
 Reports are now uploaded to MicroBin only when at least one ScreenConnect instance is found. The window warns in red when the PC is not on power, keeps Start in sight and fits its dialogs to the screen. A ScreenConnect copy is now removed whatever its digital signature says (revoked certificate, unsigned, altered), and there is a Continue online button. Includes the end-to-end review fixes, the reviewed cleanup repairs, persistence selection checkboxes, staged KVRT in Offline mode,
 clear Online continuation choices and preserved Online attempts. Live elevated Windows acceptance
 is still required. Existing releases remain available; the installer command below downloads GitHub's Latest release.
@@ -34,7 +36,7 @@ Windows, runs the AV scanners for any other malware, and writes a report.
 ---
 
 ```powershell
-irm https://raw.githubusercontent.com/pupontech/screenconnect-cleanup/main/install-latest.ps1 | iex
+irm https://raw.githubusercontent.com/pupontech/SC-VirusCleaner/main/install-latest.ps1 | iex
 ```
 
 Read [`install-latest.ps1`](install-latest.ps1) first if you prefer; it only downloads, verifies,

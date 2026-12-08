@@ -40,7 +40,7 @@ function Check {
 # --- 1. no user-writable search locations ---------------------------------
 Check 'KVRT/ESET lookup does not search Downloads' ($source -notmatch "Join-Path \`$homeDir \('Downloads")
 Check 'KVRT/ESET lookup does not search %TEMP%' ($source -notmatch 'Join-Path \(Get-TempRoot\) \$name')
-Check 'Malwarebytes fallback never stages under %TEMP%' ($source -notmatch 'ScreenConnectCleanup\\Malwarebytes')
+Check 'Malwarebytes fallback never stages under %TEMP%' ($source -notmatch '(ScreenConnectCleanup|SC-VirusCleaner)\\Malwarebytes')
 Check 'fallback folder comes from the locked run-root helper' ($source -match 'New-LockedDownloadDir -Parent \(Get-RunDownloadParent -ResultPath \$ResultPath\)')
 Check 'staged KVRT/ESET are signature-checked before launch' ($source -match 'Test-VendorSignature -Path \$target -Vendor \$script:ScannerVendors\[\$Scanner\]')
 Check 'KVRT maps to Kaspersky, ESET to ESET' ($script:ScannerVendors['KVRT'] -eq 'Kaspersky' -and $script:ScannerVendors['ESET'] -eq 'ESET')

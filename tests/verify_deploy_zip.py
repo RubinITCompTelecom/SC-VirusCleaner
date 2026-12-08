@@ -1,9 +1,9 @@
 """Verify an immutable deploy ZIP; never execute packaged production code.
 
-Layout: screenconnect-cleanup/START-HERE-GUI.bat is the ONLY file at the top (a small
+Layout: SC-VirusCleaner/START-HERE-GUI.bat is the ONLY file at the top (a small
 launcher, source packaging/START-HERE-GUI.bat); everything else - scripts, the other
 launchers, gui/, tools/, docs, VERSION and the manifests - is under
-screenconnect-cleanup/files/, in the same relative layout as the repository.
+SC-VirusCleaner/files/, in the same relative layout as the repository.
 """
 import argparse
 import hashlib
@@ -14,7 +14,7 @@ import subprocess
 import zipfile
 from pathlib import Path, PurePosixPath
 
-PREFIX = "screenconnect-cleanup/"
+PREFIX = "SC-VirusCleaner/"
 FILES = "files/"
 ROOT_LAUNCHER = "START-HERE-GUI.bat"
 ROOT_LAUNCHER_SOURCE = "packaging/START-HERE-GUI.bat"

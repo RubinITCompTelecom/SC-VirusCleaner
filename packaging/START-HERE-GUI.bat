@@ -1,13 +1,13 @@
 @echo off
 rem ============================================================================
-rem  START-HERE-GUI.bat - top of the ScreenConnect Cleanup package.
+rem  START-HERE-GUI.bat - top of the SC-VirusCleaner package.
 rem  Double-click this to open the window. Everything else (the scripts, the
 rem  console launchers, docs and tools) is in the "files" folder next to it;
 rem  this file only starts files\START-HERE-GUI.bat, which asks for
 rem  administrator rights once.
 rem  Same hand-over pattern as START-HERE-OFFLINE.bat: %~dp0 is captured into a
 rem  variable and used outside any ( ) block, so a folder name with parentheses
-rem  - for example "screenconnect-cleanup (1)" - cannot break it.
+rem  - for example "SC-VirusCleaner (1)" - cannot break it.
 rem  Pure ASCII, no BOM, CRLF.
 rem ============================================================================
 set "SCC_TOP_DP0=%~dp0"

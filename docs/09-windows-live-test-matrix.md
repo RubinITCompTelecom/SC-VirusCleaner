@@ -1,7 +1,7 @@
 # Windows Live-Test Matrix (historical v1.7.39 checklist + v1.7.55 additions)
 
-This document is the exact validation checklist for the ScreenConnect Cleanup
-Tool. All items run on a dedicated, disposable Windows lab VM under Windows
+This document is the exact validation checklist for SC-VirusCleaner.
+All items run on a dedicated, disposable Windows lab VM under Windows
 PowerShell 5.1 unless noted. NEVER run the destructive scenarios on a
 production machine. No ScreenConnect software or vendor scanner executable is
 required for the synthetic checks; only the final full-removal scenario
@@ -255,7 +255,7 @@ MOVES them (never deletes) to `<LogDir>\av-uninstall-quarantine`.
 ## 7b. Installer (install-latest.ps1) **[NEW v1.7.20]**
 
 7b.1 Run the one-liner twice: `irm https://raw.githubusercontent.com/
-    pupontech/screenconnect-cleanup/main/install-latest.ps1 | iex`.
+    pupontech/SC-VirusCleaner/main/install-latest.ps1 | iex`.
     First run installs the version folder and launches START-HERE.bat. Second
     run prints "already installed and up to date", does NOT re-download, and
     launches the existing folder (no hard error).
@@ -310,7 +310,7 @@ MOVES them (never deletes) to `<LogDir>\av-uninstall-quarantine`.
     "System Restore enable was requested on <drive>.", "System Restore point created
     and verified (sequence N).", and per-volume confirmation that System Protection
     is now on. `Get-ComputerRestorePoint` must list a point with the
-    `RIT-SCC ScreenConnect cleanup - preflight` description.
+    `RIT-SCC SC-VirusCleaner - preflight` description.
 
 7e.3 Owner live check - throttled second run: re-run preflight within the 24 h
     restore-point window. Expect `Restore point: SKIPPED (throttled) - ...` with the

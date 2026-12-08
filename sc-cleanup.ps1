@@ -1,5 +1,5 @@
 <# 
-  sc-cleanup.ps1  -  Top-level stage runner for the ScreenConnect Cleanup Tool pipeline
+  sc-cleanup.ps1  -  Top-level stage runner for the SC-VirusCleaner pipeline
 
   Runs the full incident investigation pipeline in order:
   Stage 0: Preflight
@@ -402,7 +402,7 @@ try {
 
 Write-Host ""
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ScreenConnect Cleanup Tool  v$ScriptVersion" -ForegroundColor Cyan
+Write-Host "  SC-VirusCleaner  v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "  Pipeline: $($PipelineStages.Count) stages" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "Host: $hostName  |  OS: $osCaption"
@@ -593,7 +593,7 @@ $stage0Result = Invoke-Stage -StageId 0 -StageName 'Preflight' -SkipFlag '' -Sta
             Add-Content -Path $MasterLogPath -Value "Restore point: FAILED - helper unavailable" -Encoding UTF8
         } else {
             Write-StageLog "Ensuring System Restore is enabled, then creating the restore point..."
-            $restorePoint = Invoke-SccRestorePoint -Description ("ScreenConnect Cleanup - " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -IsElevated $isAdmin -IsServerSku $isServer
+            $restorePoint = Invoke-SccRestorePoint -Description ("SC-VirusCleaner - " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -IsElevated $isAdmin -IsServerSku $isServer
             foreach ($restoreLine in @($restorePoint.LogLines)) {
                 Write-StageLog $restoreLine.Text $restoreLine.Level
             }
@@ -1639,7 +1639,7 @@ Add-Content -Path $MasterLogPath -Value ("WorkDir: " + $WorkDir) -Encoding UTF8
 # Final summary to console
 Write-Host ""
 Write-Host "======================================================================" -ForegroundColor Green
-Write-Host "  SCREENCONNECT CLEANUP PIPELINE COMPLETE" -ForegroundColor Green
+Write-Host "  SC-VIRUSCLEANER PIPELINE COMPLETE" -ForegroundColor Green
 Write-Host "======================================================================" -ForegroundColor Green
 Write-Host ("Working directory: " + $WorkDir)
 Write-Host ("Master log:       " + $MasterLogPath)

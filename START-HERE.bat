@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================================
-rem  START-HERE.bat - guided runner for the ScreenConnect Cleanup Tool
+rem  START-HERE.bat - guided runner for SC-VirusCleaner
 rem  Steps 1-4 and 8-9 run automatically (tool download, preflight, snapshots,
 rem  detection, diff, report share). Step 5 asks ONE typed confirmation before
 rem  ScreenConnect removal. Steps 6-7 launch attended scanner/AV-uninstall work.
@@ -25,7 +25,7 @@ rem  (pick instances to keep without being asked).
 rem ============================================================================
 
 rem ---- Capture our own path/args BEFORE enabling delayed expansion --------
-rem A folder name such as "screenconnect-cleanup-v1.8.8 (1)" (what Explorer
+rem A folder name such as "SC-VirusCleaner-v1.8.8 (1)" (what Explorer
 rem creates when you extract a ZIP a second time) breaks cmd: %~dp0 / %~f0
 rem expand at PARSE time, so the ( ) inside a ( ... ) block terminate the
 rem block early and the batch aborts with no message and no UAC prompt.
@@ -47,7 +47,7 @@ if not defined SCC_RUNNER_CHILD (
     set "SCC_RUNNER_RC=!errorlevel!"
     exit /b !SCC_RUNNER_RC!
 )
-title ScreenConnect Cleanup Tool
+title SC-VirusCleaner
 
 rem ---- Phase selection (offline / online split) ------------------------------
 rem No phase flag = the full pipeline exactly as before. The flags are plain
@@ -191,7 +191,7 @@ echo.
 echo  ============================================================
 if /i "!SCC_PHASE!"=="OFFLINE" goto :banner_offline
 if /i "!SCC_PHASE!"=="ONLINE" goto :banner_online
-echo   SCREENCONNECT CLEANUP - guided run
+echo   SC-VIRUSCLEANER - guided run
 echo   Steps 1-4 and 8-9 run automatically. Step 5 asks ONE typed
 echo   confirmation before removal. Ctrl+C aborts.
 echo.
@@ -199,7 +199,7 @@ echo   1 toolpack  2 preflight  3 snapshot  4 detect  5 remove
 echo   6 scanners  7 AV uninstall  8 diff  9 report
 goto :banner_done
 :banner_offline
-echo   SCREENCONNECT CLEANUP - OFFLINE (no internet needed)
+echo   SC-VIRUSCLEANER - OFFLINE (no internet needed)
 echo   Runs by itself except Step 4, which asks ONE typed
 echo   confirmation before removal. Ctrl+C aborts.
 echo.
@@ -211,7 +211,7 @@ echo   Nothing is downloaded or uploaded. Afterwards, once the PC is
 echo   online, run START-HERE-ONLINE.bat for the virus scans.
 goto :banner_done
 :banner_online
-echo   SCREENCONNECT CLEANUP - ONLINE (needs internet)
+echo   SC-VIRUSCLEANER - ONLINE (needs internet)
 echo   Run this after START-HERE-OFFLINE.bat, once the PC is online.
 echo   Ctrl+C aborts.
 echo.

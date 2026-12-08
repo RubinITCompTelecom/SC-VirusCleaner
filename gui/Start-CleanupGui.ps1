@@ -1,5 +1,5 @@
 <#
-  Start-CleanupGui.ps1 - the ScreenConnect Cleanup window (docs/14-gui-architecture.md).
+  Start-CleanupGui.ps1 - the SC-VirusCleaner window (docs/14-gui-architecture.md).
 
   A third front end, not a third engine: every step is a child powershell.exe running the same
   script START-HERE.bat runs, with the same arguments, one at a time. This file only wires
@@ -99,7 +99,7 @@ try { $script:Version = ([IO.File]::ReadAllText((Join-Path $ToolRoot 'VERSION'))
 # ---- elevation: the launcher elevates once; the window never asks again ----------------------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $AllowNotElevated) {
-    [void][System.Windows.MessageBox]::Show("This window must run as administrator.`n`nClose it and start START-HERE-GUI.bat, which asks for administrator rights once.", 'ScreenConnect Cleanup', 'OK', 'Warning')
+    [void][System.Windows.MessageBox]::Show("This window must run as administrator.`n`nClose it and start START-HERE-GUI.bat, which asks for administrator rights once.", 'SC-VirusCleaner', 'OK', 'Warning')
     exit 1
 }
 
@@ -940,7 +940,7 @@ function Start-Run {
         # The offline half's run folder is created locked; when that fails nothing runs (fail closed).
         $msg = $_.Exception.Message
         Add-ConsoleNote ('No run started: ' + $msg)
-        if (-not $script:TestMode) { [void][System.Windows.MessageBox]::Show(('No run was started.' + "`n`n" + $msg), 'ScreenConnect Cleanup', 'OK', 'Error') }
+        if (-not $script:TestMode) { [void][System.Windows.MessageBox]::Show(('No run was started.' + "`n`n" + $msg), 'SC-VirusCleaner', 'OK', 'Error') }
         if ($script:AutoStart) { $win.Close() }
         return
     }
@@ -1407,7 +1407,7 @@ if ($SelfTest) {
 $ui.BtnPauseScan.add_Click({ Invoke-ScanPause })
 $ui.BtnStopScan.add_Click({ Invoke-ScanStop })
 $channelLabel = $(if ($script:Version -match '(?i)(?:^|[.-])alpha(?:[.-]|$)') { 'ALPHA  ' } else { '' })
-$ui.TitleText.Text = 'ScreenConnect Cleanup  ' + $channelLabel + 'v' + $script:Version
+$ui.TitleText.Text = 'SC-VirusCleaner  ' + $channelLabel + 'v' + $script:Version
 $win.Title = $ui.TitleText.Text
 $ui.RbOffline.Tag = 'Offline'; $ui.RbOnline.Tag = 'Online'; $ui.RbDetect.Tag = 'Detect'; $ui.RbStage.Tag = 'Stage'
 foreach ($rb in $ui.RbOffline, $ui.RbOnline, $ui.RbDetect, $ui.RbStage) {
@@ -1448,7 +1448,7 @@ $ui.BtnContinueOnline.add_Click({
         Start-Run 'Online'
     })
 $ui.BtnRestart.add_Click({
-        $ans = [System.Windows.MessageBox]::Show("The report was opened above. Restart closes apps without warning and may lose unsaved work.`n`nCommand: shutdown /r /t 0 /f`n`nRestart now?", 'ScreenConnect Cleanup', 'YesNo', 'Warning')
+        $ans = [System.Windows.MessageBox]::Show("The report was opened above. Restart closes apps without warning and may lose unsaved work.`n`nCommand: shutdown /r /t 0 /f`n`nRestart now?", 'SC-VirusCleaner', 'YesNo', 'Warning')
         if ($ans -eq 'Yes') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d /c "shutdown /r /t 0 /f"' }
     })
 $ui.BtnOpenRitRoot.add_Click({ if (Test-Path -LiteralPath $RitRoot -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $RitRoot + '"') } })
@@ -1479,7 +1479,7 @@ $win.add_Closing({
         try {
             if ($script:Child -and -not $script:Child.Finished) {
                 if ($script:CloseLock) {
-                    [void][System.Windows.MessageBox]::Show('Removal or an uninstall is in progress. Closing now can leave the PC half cleaned. Wait for this step to finish.', 'ScreenConnect Cleanup', 'OK', 'Warning')
+                    [void][System.Windows.MessageBox]::Show('Removal or an uninstall is in progress. Closing now can leave the PC half cleaned. Wait for this step to finish.', 'SC-VirusCleaner', 'OK', 'Warning')
                     $e.Cancel = $true
                     return
                 }
@@ -1488,12 +1488,12 @@ $win.add_Closing({
                 $isScanner = ($script:Action -and @('6a', '6b', '6c') -contains $script:Action.StepId)
                 if (-not $script:AutoStart) {
                     $q = $(if ($isScanner) { 'A scanner is still open. Close this window? The scanner window stays open; finish or close it yourself.' } else { 'A step is still running. Stop it and close? (Nothing has been approved for removal in this step yet.)' })
-                    $ans = [System.Windows.MessageBox]::Show($q, 'ScreenConnect Cleanup', 'YesNo', 'Question')
+                    $ans = [System.Windows.MessageBox]::Show($q, 'SC-VirusCleaner', 'YesNo', 'Question')
                     if ($ans -ne 'Yes') { $e.Cancel = $true; return }
                 }
                 if ($isScanner) { Stop-GuiChild $script:Child -KeepDescendants } else { Stop-GuiChild $script:Child }
             } elseif ($script:Action -and $script:Action.Kind -eq 'Ask' -and -not $script:AutoStart) {
-                $ans = [System.Windows.MessageBox]::Show('The run is waiting for your choice. Close the window? Nothing has been changed by this step yet.', 'ScreenConnect Cleanup', 'YesNo', 'Question')
+                $ans = [System.Windows.MessageBox]::Show('The run is waiting for your choice. Close the window? Nothing has been changed by this step yet.', 'SC-VirusCleaner', 'YesNo', 'Question')
                 if ($ans -ne 'Yes') { $e.Cancel = $true }
             }
         } finally {
@@ -1506,7 +1506,7 @@ $win.add_Closing({
         try {
             $errDir = $(if ($script:Session -and $script:Session.RunRoot) { Join-Path $script:Session.RunRoot 'logs' } else { $env:TEMP })
             [IO.File]::AppendAllText((Join-Path $errDir 'gui-error.log'), (Get-Date -Format 's') + ' ' + $e.Exception.ToString() + "`r`n")
-            [void][System.Windows.MessageBox]::Show(('The window hit an error and will keep running a running step untouched:' + "`n`n" + $e.Exception.Message), 'ScreenConnect Cleanup', 'OK', 'Warning')
+            [void][System.Windows.MessageBox]::Show(('The window hit an error and will keep running a running step untouched:' + "`n`n" + $e.Exception.Message), 'SC-VirusCleaner', 'OK', 'Warning')
         } catch { }
         $e.Handled = $true
     })

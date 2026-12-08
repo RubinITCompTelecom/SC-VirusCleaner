@@ -331,14 +331,14 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-          $zip = Join-Path (Split-Path -Parent $PWD.Path) "screenconnect-cleanup-v$version.zip"
+          $zip = Join-Path (Split-Path -Parent $PWD.Path) "SC-VirusCleaner-v$version.zip"
           $sha = (git rev-parse HEAD).Trim()
           python ./tests/verify_deploy_zip.py $zip --version $version --commit $sha
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $extract = Join-Path $env:RUNNER_TEMP ('scc-package-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $zip -DestinationPath $extract
           # Since 1.8.12-gui-alpha.3 the zip holds START-HERE-GUI.bat at the top and every script in files\.
-          $package = Join-Path (Join-Path $extract 'screenconnect-cleanup') 'files'
+          $package = Join-Path (Join-Path $extract 'SC-VirusCleaner') 'files'
           New-Item -ItemType Directory -Path (Join-Path $package 'tests') | Out-Null
           foreach ($test in @('test_quarantine_outcome_gates.ps1', 'test_guided_diff_reporting.ps1', 'test_report_diff_metadata.ps1', 'test_report_relative_output.ps1', 'test_report_threat_shapes.ps1', 'test_persistence_inventory.ps1', 'test_persistence_removal.ps1', 'test_persistence_report.ps1', 'test_persistence_workflow.ps1', 'test_persistence_output_safety.ps1', 'test_persistence_native_fileinfo.ps1', 'test_persistence_watchdog.ps1', 'test_persistence_review.ps1', 'test_persistence_progress_throughput.ps1', 'test_persistence_overlapping_roots.ps1', 'test_persistence_review_safety.ps1', 'test_after_snapshot_failure_reporting.ps1', 'test_report_av_error_escaping.ps1', 'test_snapshot_section_shapes.ps1', 'test_audit_fixes.ps1', 'test_bootstrap_session.ps1', 'test_resume_materials_trust.ps1', 'test_auto_enable_restore_point.ps1', 'test_power_options_repair_core.ps1', 'test_power_options_repair_entry.ps1', 'test_power_options_repair_report.ps1', 'test_power_options_repair_runner.ps1', 'test_power_options_repair_windows.ps1', 'test_power_options_repair_paths.ps1', 'test_power_options_repair_workflow.ps1')) {
             $copied = Join-Path (Join-Path $package 'tests') $test
@@ -372,8 +372,8 @@ jobs:
         with:
           name: persistence-testing-bundle-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/scc-verified-package/screenconnect-cleanup-v*.zip
-            ${{ runner.temp }}/scc-verified-package/screenconnect-cleanup-v*.zip.sha256
+            ${{ runner.temp }}/scc-verified-package/SC-VirusCleaner-v*.zip
+            ${{ runner.temp }}/scc-verified-package/SC-VirusCleaner-v*.zip.sha256
           if-no-files-found: error
 
       # GUI front end (docs/14-gui-architecture.md). Windows PowerShell 5.1 only: WPF and the 5.1

@@ -278,7 +278,7 @@ function Invoke-SccRestorePoint {
     #>
     [CmdletBinding()]
     param(
-        [string]$Description = 'ScreenConnect cleanup - pre-change restore point',
+        [string]$Description = 'SC-VirusCleaner - pre-change restore point',
         [string]$RestorePointType = 'MODIFY_SETTINGS',
         [string]$Drive,
         # Host facts the caller already knows; probed when not supplied.

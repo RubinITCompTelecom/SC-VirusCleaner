@@ -1,4 +1,4 @@
-# START HERE — ScreenConnect Cleanup Tool handoff
+# START HERE — SC-VirusCleaner handoff
 
 You are picking up a Windows tool that is **built through the removal stage (Stage 4),
 but not yet validated on live Windows** — everything below that is flag-labelled. This
@@ -81,7 +81,7 @@ Removal is last, on top of machinery already proven in the field.
 ## Files in the project
 
 ```text
-screenconnect-cleanup/
+SC-VirusCleaner/
   sc-cleanup.ps1                  Top-level staged runner (wires Stages 0-9). BUILT.
   preflight.ps1                   Stage 0 preflight. BUILT (Linux-verified).
   collect-snapshot.ps1            Stage 1/8 snapshot collector. BUILT.

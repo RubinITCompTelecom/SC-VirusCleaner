@@ -1,5 +1,5 @@
 <#
-  collect-snapshot.ps1  -  Stage 1 of the ScreenConnect Cleanup Tool pipeline
+  collect-snapshot.ps1  -  Stage 1 of the SC-VirusCleaner pipeline
 
   READ-ONLY system snapshot collector. Captures the machine's persistence and
   execution surface in a stable, diffable JSON form. Run it once BEFORE any
