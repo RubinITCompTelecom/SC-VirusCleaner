@@ -326,13 +326,34 @@
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Grid.Column="0">
           <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="SC-VirusCleaner"/>
           <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
           <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="Run folder: none yet" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <!-- Companion tool: Remote Access Tool Blocker keeps the remote-access tools this cleanup removes
+             from running again. The button opens its page in the technician's normal browser. -->
+        <Border x:Name="RatBlockerPanel" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,16,0" Padding="12,7,10,7"
+                Background="{DynamicResource Brush.InfoBg}" BorderBrush="{DynamicResource Brush.InfoBorder}" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock x:Name="RatBlockerTitle" FontWeight="SemiBold" Foreground="{DynamicResource Brush.InfoFg}" Text="Keep remote-access tools off this PC"/>
+              <TextBlock x:Name="RatBlockerText" Style="{StaticResource Text.Muted}" FontSize="12" MaxWidth="290" Margin="0,1,0,0"
+                         Text="Use with Remote Access Tool Blocker: after the cleanup it stops ScreenConnect, AnyDesk, TeamViewer and about 50 other remote-access tools from running."/>
+            </StackPanel>
+            <Button x:Name="BtnRatBlocker" Grid.Column="1" Style="{StaticResource Button.Secondary}" Margin="0" VerticalAlignment="Center"
+                    Tag="https://github.com/pupontech/remote-access-tool-blocker" Content="Get the blocker &#x2197;"
+                    ToolTip="Opens github.com/pupontech/remote-access-tool-blocker in your browser. It blocks remote-access tools with Windows App Control rules. If the customer relies on one of them (for example their own ScreenConnect), check before you apply it."
+                    ToolTipService.ShowDuration="20000"/>
+          </Grid>
+        </Border>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="BtnOpenRitRoot" Style="{StaticResource Button.Secondary}" Margin="0" Content="Open RIT-SCC folder" IsEnabled="False"
                   ToolTip="Every run's folder lives here (C:\RIT-SCC)" ToolTipService.ShowOnDisabled="True" ToolTipService.ShowDuration="20000"/>
         </StackPanel>

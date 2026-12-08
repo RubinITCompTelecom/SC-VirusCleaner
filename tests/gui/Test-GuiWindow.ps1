@@ -13,8 +13,8 @@
   nothing and copies nowhere near the real Desktop, runs the flow on its own timer, writes its final
   state to the result file and closes itself; this test then checks that state and the calls made.
 
-  Scenarios: Offline with a keep/remove choice and a typed REMOVE; Offline with the confirmation
-  refused; a wrong typed word; the Online half continuing that run; Online with no offline run on
+  Scenarios: Offline with a keep/remove choice confirmed with Remove; Offline with the confirmation
+  refused; one click on Remove with nothing typed; the Online half continuing that run; Online with no offline run on
   the PC (question closed = nothing runs; "Clean up first, then scan" = removal, then the scanners);
   Online skipping every scan;
   Stage; and an Offline run with every optional step switched on. The window offers no Full run
@@ -151,7 +151,8 @@ try {
     Check (((@($cat.Steps | Where-Object { $_.PSObject.Properties['Destructive'] -and $_.Destructive } | ForEach-Object { $_.Id }) | Sort-Object) -join ',') -eq '5,7,8a') 'the catalog marks exactly steps 5, 7 and 8a as Destructive'
     Check ($guiCode -match "Stop-GuiChild \`$script:Child -KeepDescendants" -and $coreSrc -match 'KeepDescendants') 'closing the window during a scan ends only the step, never the scanner window'
     Check ($guiCode -match '\$script:TestHooksAllowed = \(-not \$isAdmin\)') 'canned answers (and the render/hold hooks) are honoured only in a window that is NOT elevated - no unattended removal is possible'
-    Check ($guiCode -match "-Id 'RemoveConfirm'[^\r\n]*-TypeWord 'REMOVE'" -and $guiCode -match "-Id 'PersistRemove'[^\r\n]*-TypeWord 'REMOVE'") 'both removal confirmations require the typed word REMOVE'
+    Check ($guiCode -match "-Id 'RemoveConfirm' -Title 'Confirm removal' ``" -and $guiCode -notmatch "-Id 'RemoveConfirm'[^\r\n]*-TypeWord" -and $guiCode -match "Text = 'Remove'; Value = 'ok'; Danger = \`$true") 'the ScreenConnect removal confirmation is one click on a red Remove button (owner, 2026-12-08)'
+    Check ($guiCode -match "-Id 'PersistRemove'[^\r\n]*-TypeWord 'REMOVE'") 'persistence cleanup still requires the typed word REMOVE'
     Check ($guiCode -match "NeedsWord = \`$true") 'the approving button is gated on the typed word'
     Check ($guiCode -match 'SCC_GUI_TEST' -and $guiCode -match '\$script:TestMode = \(\$null -ne \$script:TestAnswers\) -and \$script:TestHooksAllowed') 'canned answers exist only in test mode (-ResultPath with SCC_GUI_TEST=1, not elevated)'
     Check ($guiCode -match "AutoStart -and \`$ResultPath -and \(\`$startMode -eq 'Detect' -or \`$script:TestMode\)") 'an unattended start of any mode but Detect needs the test answers'
@@ -189,6 +190,8 @@ try {
     Check ($guiCode -match 'SystemParameters\]::WorkArea') 'the window size comes from the screen work area, never larger than the screen'
     Check ($xaml -match 'x:Name="LinkRubinIt"[^>]*NavigateUri="https://rubinit\.net"' -and $xaml -match 'x:Name="LinkPupontech"[^>]*NavigateUri="https://pupontech\.com"') 'the footer links to https://rubinit.net and https://pupontech.com'
     Check ($xaml -match 'Brought to you by' -and $xaml -match 'in conjunction with') 'the footer reads "Brought to you by Rubinit.net in conjunction with pupontech.com"'
+    Check ($xaml -match '(?s)x:Name="RatBlockerPanel".*x:Name="BtnRatBlocker"[^>]*Tag="https://github\.com/pupontech/remote-access-tool-blocker"' -and $guiCode -match '\$ui\.BtnRatBlocker\.add_Click' -and $guiCode -match "explorer\.exe' -ArgumentList \('`"' \+ \[string\]\`$s\.Tag") 'the header has a Remote Access Tool Blocker button that opens its project page through Explorer'
+    Check ($xaml -match '(?s)x:Name="HeaderCard".*x:Name="RatBlockerPanel".*x:Name="BtnOpenRitRoot"' -and $xaml -notmatch 'LinkRatBlocker') 'the blocker sits in the header between the title and the RIT-SCC folder button, not in the footer'
     Check ($guiCode -match 'add_RequestNavigate') 'the footer links open in the browser'
     $small = Invoke-Window 'scale-small' 'Detect' @{} -ExtraArgs @('-TestSize', '910x480')
     if (-not $small.State) { Check $false 'the small-screen window wrote its result file' }
@@ -256,12 +259,12 @@ try {
         Check ($r.State.FinalStatus -eq 0) 'declining is not a failure'
     } else { Check $false 'refusal scenario produced a result' }
 
-    # ---------------------------------------------------------------- Offline: wrong typed word
-    Write-Host 'Offline half: the wrong word typed (remove, not REMOVE)' -ForegroundColor Cyan
-    $r = Invoke-Window 'off-wrongword' 'Offline' @{ RemoveConfirm = @{ Value = 'ok'; Text = 'remove' }; OpenReview = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } }
+    # ---------------------------------------------------------------- Offline: one click, nothing typed
+    Write-Host 'Offline half: one click on Remove, nothing typed' -ForegroundColor Cyan
+    $r = Invoke-Window 'off-oneclick' 'Offline' @{ RemoveConfirm = @{ Value = 'ok' }; OpenReview = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } }
     if ($r.State) {
-        Check ((-not (Test-Path -LiteralPath (Join-Path $r.State.RunRoot 'plan.json'))) -and -not ($r.Names -contains 'remove-screenconnect.ps1')) 'a confirmation not typed exactly as REMOVE removes nothing'
-    } else { Check $false 'wrong-word scenario produced a result' }
+        Check ((Test-Path -LiteralPath (Join-Path $r.State.RunRoot 'plan.json')) -and ($r.Names -contains 'remove-screenconnect.ps1')) 'one click on Remove (no typed word) approves the removal'
+    } else { Check $false 'one-click scenario produced a result' }
 
     # ---------------------------------------------------------------- Offline then Online (same harness)
     Write-Host 'Offline half, then the Online half continuing that run' -ForegroundColor Cyan

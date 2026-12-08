@@ -990,7 +990,7 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
+        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1002,6 +1002,15 @@ function Get-GuiFindingsView {
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
     $view.HistoricalCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Historical')).Count
+    # ScreenConnect installer files in user folders. Number = the file's place in the findings list,
+    # the same 1-based number Invoke-ReviewAndRemove.ps1 prints, so "y skip 2,3" names the right files.
+    $fileItems = @(ConvertTo-GuiItems (Get-GuiProp $sc 'InstallerFiles'))
+    $files = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $fileItems.Count; $i++) {
+        $fp = [string](Get-GuiProp $fileItems[$i] 'Path')
+        [void]$files.Add([pscustomobject]@{ Number = ($i + 1); Path = $(if ($fp) { $fp } else { '(no path recorded)' }) })
+    }
+    $view.InstallerFiles = @($files)
 
     $items = New-Object System.Collections.ArrayList
     $n = 0

@@ -56,6 +56,22 @@ one time we are wrong.
 > and every move is logged in `av-uninstall-results.json`. `-NoLeftoverSweep`
 > disables it.
 
+> ScreenConnect installer files (1.8.13-beta.6) follow it too. Detection looks in every
+> user profile's Downloads, Desktop, Documents and Temp folder (plus Public's, and a
+> Desktop/Documents/Downloads redirected on a local drive) for an .exe/.msi whose name says
+> ScreenConnect, or that is ConnectWise-signed AND whose product data says ScreenConnect
+> (a renamed copy; other ConnectWise products are left alone). The approved plan lists them
+> with their SHA-256. Before moving one, removal re-checks it with the same code: it must still
+> sit inside one of those folders (found again on the PC, never taken from the plan), have no
+> junction or link on its path, have the reviewed SHA-256 and still be identified as
+> ScreenConnect. It is moved to `quarantine\installer-files\`; a file that cannot be moved now
+> is reported as failed, never queued for reboot.
+> Since 1.8.13-beta.7 the technician can leave chosen installer files where they are: the removal
+> confirmation accepts `y skip 2,3` (the window shows the files as tick boxes, all ticked, and
+> sends that answer for the unticked ones). Those files are taken out of the plan before the
+> removal engine sees it and recorded as `LeftInstallerFiles` in `plan.json` and
+> `kept-instances.json`; the report marks them LEFT IN PLACE.
+
 ### 4. Restore point + registry export before the first change
 Default on. `-np` waives only a failed System Restore-point creation; a failed
 registry export always blocks destructive removal. **Check System Restore is actually

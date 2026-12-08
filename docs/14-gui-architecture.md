@@ -461,6 +461,10 @@ before phase 3 is built.** None of them affects phases 0 to 2.
    Adopted: the dialog needs the word `REMOVE` typed (as persistence cleanup
    already does), and the GUI then sends `y`. A plain button is easier to
    click by accident than `y` is to type.
+   **Overruled by the owner on 2026-12-08 (1.8.13-beta.7):** the ScreenConnect
+   removal confirmation is one click on a red Remove button, no typed word.
+   Do not remove and the window X still send `n`. Persistence cleanup keeps
+   the typed `REMOVE`.
 2. **Keep / Remove on every card?** Adopted: yes, default Remove, so the two
    SELECT launchers become one screen and remove-all stays the default. The
    alternative is a "Select mode" tick box on the Start screen that mirrors
