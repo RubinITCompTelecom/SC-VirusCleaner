@@ -17,7 +17,8 @@ function Check([bool]$Ok, [string]$Message) {
 }
 $win = New-Object Windows.Window
 function Get-Brush { param($Name) return [Windows.Media.Brushes]::Black }
-function Set-ButtonStyle { param($Button, $Variant) }
+$script:Styles = @{}
+function Set-ButtonStyle { param($Button, $Variant) $script:Styles[[string]$Button.Content] = $Variant }
 function Add-ConsoleNote { param($Text) }
 function Send-GuiAnswer { param($Child, $Text) $script:Sent = $Text }
 $script:Child = [pscustomobject]@{}
@@ -38,8 +39,9 @@ function New-View([int]$Instances, [int]$Files) {
 $script:Answer = $null; $script:Untick = @(); $script:Dialog = $null
 function Show-Dialog {
     param($Id, $Title, $Message, $Detail = '', $Buttons, $Checks = @(), [switch]$TextInput, $TypeWord = '', $ChecksLabel = '')
+    $script:Styles = @{}
     $dw = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TypeWord $TypeWord -ChecksLabel $ChecksLabel
-    $script:Dialog = [pscustomobject]@{ Window = $dw; Message = $Message; Detail = $Detail; Label = $ChecksLabel; Word = $TypeWord
+    $script:Dialog = [pscustomobject]@{ Window = $dw; Message = $Message; Detail = $Detail; Label = $ChecksLabel; Word = $TypeWord; Styles = $script:Styles.Clone()
         Count = $dw.Tag.Checks.Count; AllTicked = (@($dw.Tag.Checks.Values | Where-Object { -not $_.IsChecked }).Count -eq 0)
         Texts = @($Checks | ForEach-Object { $_.Text }) }
     foreach ($k in $script:Untick) { $dw.Tag.Checks[$k].IsChecked = $false }
@@ -57,10 +59,12 @@ $script:Answer = 'ok'; $script:Untick = @(); $script:CloseLock = $false
 Resolve-Prompt $pending
 Check ($script:Dialog.Count -eq 4 -and $script:Dialog.AllTicked) 'one tick box per installer file, all ticked by default'
 Check ($script:Dialog.Texts[0] -eq 'C:\Users\Admin\Downloads\ScreenConnect.Client.exe' -and $script:Dialog.Texts[3] -like '*ClientSetup.msi') 'each tick box shows the file''s full path'
-Check ($script:Dialog.Label -match 'ticked = quarantine' -and $script:Dialog.Word -ceq 'REMOVE') 'the tick boxes are labelled and the word REMOVE is still required'
+Check ($script:Dialog.Label -match 'ticked = quarantine') 'the tick boxes are labelled'
+Check ([string]::IsNullOrEmpty($script:Dialog.Word) -and $null -eq $script:Dialog.Window.Tag.Text -and $script:Dialog.Message -match 'Click Remove to confirm' -and $script:Dialog.Message -notmatch 'Type REMOVE') 'nothing to type: the message says click Remove and there is no text box'
 Check ([string]::IsNullOrEmpty($script:Dialog.Detail) -and $script:Dialog.Message -notmatch 'instances marked REMOVE') 'no instance list and no instance wording when only installer files were found'
-$gated = @($script:Dialog.Window.Tag.Gated)
-Check ($gated.Count -eq 1 -and -not $gated[0].IsEnabled) 'the Remove button stays disabled until REMOVE is typed'
+$btns = @($script:Dialog.Window.Content.Children[$script:Dialog.Window.Content.Children.Count - 1].Children)
+Check ($btns.Count -eq 2 -and [string]$btns[0].Content -eq 'Remove' -and $btns[0].IsEnabled -and @($script:Dialog.Window.Tag.Gated).Count -eq 0) 'the Remove button works with one click (enabled, not gated on a word)'
+Check ($script:Dialog.Styles['Remove'] -eq 'Danger' -and $script:Dialog.Styles['Do not remove'] -eq 'Secondary') 'Remove is the red button; Do not remove stays neutral'
 Check ($script:Sent -ceq 'y' -and $script:CloseLock) 'all ticked: the engine gets its own y'
 
 $script:Untick = @('InstallerFile2', 'InstallerFile4'); $script:CloseLock = $false

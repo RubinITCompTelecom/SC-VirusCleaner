@@ -101,10 +101,11 @@ controlled by ...*.
 1. **Take the PC off the network** (unplug the cable, turn Wi-Fi off) if a session might still be live.
    If ScreenConnect is in the tray, stage the tools on a separate computer first (see above).
 2. Run **Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
-   example the customer's own support agent). Type `REMOVE` to confirm; the button stays disabled
-   until you do.
+   example the customer's own support agent). The confirmation lists them, with any ScreenConnect
+   installer files from user folders as tick boxes (all ticked; untick a file to leave it in place).
+   Click the red **Remove** button to confirm.
 
-   ![Removal confirmation: lists REMOVE and KEEP per instance, needs REMOVE typed](docs/images/gui-confirm-remove.png)
+   ![Removal confirmation: REMOVE and KEEP per instance, installer files as tick boxes, one-click Remove](docs/images/gui-confirm-remove.png)
 
 3. When asked to open the review windows, say **Yes** and go through them (see below).
 4. Read the report. It opens by itself and a copy is left on the Desktop.

@@ -478,9 +478,11 @@ function New-DialogWindow {
     foreach ($b in $Buttons) {
         $btn = New-Object System.Windows.Controls.Button
         $btn.Content = $b.Text; $btn.Tag = $b.Value
-        # Neutral buttons everywhere; only the approval that needs the typed word looks like what it does.
+        # Neutral buttons everywhere; only an approval that removes something looks like what it does:
+        # the one gated on a typed word (NeedsWord) or one marked Danger (a one-click approval).
         $needs = ($TypeWord -and (Test-ButtonNeedsWord $b))
-        Set-ButtonStyle $btn $(if ($needs) { 'Danger' } else { 'Secondary' })
+        $danger = $(if ($b -is [System.Collections.IDictionary]) { [bool]$b['Danger'] } else { [bool]($b.PSObject.Properties['Danger'] -and $b.Danger) })
+        Set-ButtonStyle $btn $(if ($needs -or $danger) { 'Danger' } else { 'Secondary' })
         if ($needs) { $btn.IsEnabled = $false; $tag.Gated += $btn }
         $btn.add_Click({
                 param($s, $e)
@@ -633,10 +635,12 @@ function Resolve-Prompt {
             if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
             if ($fileChecks.Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
             $msg += 'Files are quarantined, never deleted.'
-            $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' -TypeWord 'REMOVE' `
-                -Message (($msg -join ' ') + "`r`n`r`nType REMOVE to confirm.") `
+            # One click on the red Remove button confirms (owner, 2026-12-08: no typed word here).
+            # Closing the box with the window X still sends the engine's refusing n.
+            $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' `
+                -Message (($msg -join ' ') + "`r`n`r`nClick Remove to confirm.") `
                 -Detail $planText -Checks $fileChecks -ChecksLabel $(if ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
-                -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+                -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
             if ($r -and $r.Value -eq 'ok') {
                 $send = Get-RemoveConfirmAnswer -Accept $row.Accept -FileChecks $fileChecks -Ticked $r.Checks
                 $script:CloseLock = $true
@@ -971,7 +975,7 @@ function Start-Run {
             # half has no removal step, so starting it here used to go straight to the scanners and the
             # cleanup never ran. Ask: clean up first (the one-go sequence START-HERE.bat runs: removal,
             # then the scanners), or scanners only. Closing the box starts nothing.
-            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Offline half) run was found for this PC, so the Online half has nothing to continue. Staging the tools does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and type REMOVE), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
+            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Offline half) run was found for this PC, so the Online half has nothing to continue. Staging the tools does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and click Remove), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
                 @{ Text = 'Clean up first, then scan'; Value = 'full' }, @{ Text = 'Scanners only'; Value = 'scan' })
             if (-not $r) { Add-ConsoleNote 'No run started: the cleanup-or-scanners question was closed.'; if ($script:AutoStart) { $win.Close() }; return }
             if ($r.Value -eq 'full') {
@@ -1402,7 +1406,12 @@ if ($SelfTest) {
         if ($approve.IsEnabled) { [void]$fails.Add($Name + ': clearing the box leaves the approve button enabled') }
         if ($approve.Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add($Name + ': the approve button is not styled as Danger') }
     }
-    Test-Gate 'RemoveConfirm' (New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
+    # The ScreenConnect removal confirmation is one click (no typed word): Remove is enabled, red, and there is no text box.
+    $oneClick = New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+    $ocButtons = @($oneClick.Content.Children[$oneClick.Content.Children.Count - 1].Children)
+    if (-not $ocButtons[0].IsEnabled -or $null -ne $oneClick.Tag.Text) { [void]$fails.Add('RemoveConfirm: the Remove button needs more than one click') }
+    if ($ocButtons[0].Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the Remove button is not styled as Danger') }
+    if ($ocButtons[1].Style -eq $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the refusing button is styled as Danger') }
     Test-Gate 'PersistRemove' (New-DialogWindow -Title 'Confirm persistence cleanup' -Message 'x' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
     $plain = New-DialogWindow -Title 'Plain' -Message 'x' -Buttons @(@{ Text = 'Continue'; Value = 'go' })
     if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a dialog without a typed word has its button disabled') }
@@ -1428,11 +1437,13 @@ if ($SelfTest) {
     foreach ($m in [regex]::Matches($src, "Get-Brush '(\w+)'")) { if ($light -notcontains ('Brush.' + $m.Groups[1].Value)) { [void]$fails.Add('unknown token: ' + $m.Groups[1].Value) } }
     if ($RenderPng) {
         # Test hook: draw the removal confirmation (not shown) to a PNG, to look at the dialog design.
-        $dw = New-DialogWindow -Title 'Confirm removal' -TypeWord 'REMOVE' `
-            -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Files are quarantined, never deleted. Instances marked KEEP are not touched.' + "`r`n`r`nType REMOVE to confirm.") `
+        $dw = New-DialogWindow -Title 'Confirm removal' `
+            -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched. Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is. Files are quarantined, never deleted.' + "`r`n`r`nClick Remove to confirm.") `
             -Detail ("REMOVE  evil.example.net:8041   aaaa1111aaaa1111`r`nKEEP    support.customer.example:443   bbbb2222bbbb2222") `
-            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-        $dw.Tag.Text.Text = 'REMOV'
+            -Checks @([pscustomobject]@{ Key = 'InstallerFile1'; Text = 'C:\Users\jdoe\Downloads\ScreenConnect.ClientSetup.exe'; Checked = $true },
+                [pscustomobject]@{ Key = 'InstallerFile2'; Text = 'C:\Users\jdoe\Downloads\invoice.exe'; Checked = $false }) `
+            -ChecksLabel 'Installer files in user folders (ticked = quarantine):' `
+            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
         $content = $dw.Content; $dw.Content = $null
         $frame = New-Object System.Windows.Controls.Border
         foreach ($k in @($dw.Resources.Keys)) { $frame.Resources[$k] = $dw.Resources[$k] }
