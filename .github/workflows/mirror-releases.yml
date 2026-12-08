@@ -26,7 +26,8 @@ concurrency:
 
 jobs:
   releases:
-    if: github.repository == 'RubinITCompTelecom/screenconnect-cleanup'
+    # both names: the mirror repo was renamed from screenconnect-cleanup to SC-VirusCleaner
+    if: github.repository == 'RubinITCompTelecom/SC-VirusCleaner' || github.repository == 'RubinITCompTelecom/screenconnect-cleanup'
     runs-on: ubuntu-latest
     env:
       SRC: pupontech/SC-VirusCleaner

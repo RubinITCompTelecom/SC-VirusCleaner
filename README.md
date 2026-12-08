@@ -2,7 +2,7 @@
 
 *Formerly ScreenConnect Cleanup. Releases up to 1.8.13-beta.5 carry the old name.*
 
-> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/screenconnect-cleanup](https://github.com/RubinITCompTelecom/screenconnect-cleanup). Make changes in [pupontech/SC-VirusCleaner](https://github.com/pupontech/SC-VirusCleaner).
+> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/SC-VirusCleaner](https://github.com/RubinITCompTelecom/SC-VirusCleaner). Make changes in [pupontech/SC-VirusCleaner](https://github.com/pupontech/SC-VirusCleaner).
 
 > **Microsoft Defender may flag this tool. It is a false positive.** The tool does what malware
 > removers do: it finds and removes a remote-access program, moves files to quarantine, runs

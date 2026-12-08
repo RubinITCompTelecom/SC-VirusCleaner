@@ -531,7 +531,7 @@ function New-DeterministicPackage {
 # configured dropbox always expires the report.
 $script:MicroBinExpiration = '1week'
 $script:MicroBinBodyCap = 16384
-$script:MicroBinBoundaryPrefix = '--------------------------ScreenConnectCleanup'
+$script:MicroBinBoundaryPrefix = '--------------------------SCVirusCleaner'
 
 function Get-ConfiguredMicroBinUrl {
     # Fallback server base URL for the report share: when -MicroBinUrl is not
@@ -789,7 +789,7 @@ function Add-ReportPasteLink {
     $newline = "`r`n"
     if ($html.IndexOf("`r`n") -lt 0) { $newline = "`n" }
     $linkBlock = $newline +
-        '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->' + $newline +
+        '<!-- SC-VirusCleaner: sanitized MicroBin paste of this report (added after a successful upload). -->' + $newline +
         '<p id="scc-microbin-paste" style="margin:1em 0;padding:1em;border:2px solid #2563eb;background:#eff6ff;color:#111827;overflow-wrap:anywhere;">Sanitized paste (MicroBin): <a href="' + $escapedUrl + '">' + $escapedUrl + '</a></p>'
     $bodyIndex = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
     if ($bodyIndex -lt 0) {
@@ -801,8 +801,10 @@ function Add-ReportPasteLink {
     }
     # Replace only our own annotation paragraph, including the older footer
     # form. Do not remove arbitrary links or any of the investigation content.
-    $annotationComment = '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->'
-    $annotationPattern = '(?:\r?\n)?' + [regex]::Escape($annotationComment) + '\s*<p\b[^>]*>Sanitized paste \(MicroBin\): <a href="[^"]*">[^<]*</a></p>(?:\r?\n)?'
+    # Reports annotated before the rename carry the old 'ScreenConnect Cleanup' marker; replace either.
+    $annotationComment = '<!-- SC-VirusCleaner: sanitized MicroBin paste of this report (added after a successful upload). -->'
+    $legacyAnnotationComment = '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->'
+    $annotationPattern = '(?:\r?\n)?(?:' + [regex]::Escape($annotationComment) + '|' + [regex]::Escape($legacyAnnotationComment) + ')\s*<p\b[^>]*>Sanitized paste \(MicroBin\): <a href="[^"]*">[^<]*</a></p>(?:\r?\n)?'
     $html = [regex]::Replace($html, $annotationPattern, '')
     $bodyOpen = [regex]::Match($html, '(?i)<body\b[^>]*>')
     $html = $html.Insert($bodyOpen.Index + $bodyOpen.Length, $linkBlock + $newline)
