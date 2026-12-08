@@ -18,11 +18,6 @@
 > **Allow on device** (or **Restore**). Do not turn Defender off. Please also report the false positive to
 > Microsoft at <https://www.microsoft.com/wdsi/filesubmission> so it stops being flagged.
 
-**BETA: 1.8.13-beta.7.** Download the [Latest beta release](https://github.com/pupontech/SC-VirusCleaner/releases/tag/v1.8.13-beta.7).
-Now named SC-VirusCleaner. ScreenConnect installer files left in a user's Downloads, Desktop, Documents or Temp folder are moved to quarantine with the removal; the removal confirmation lists them as tick boxes (all ticked), so you can leave any of them in place. The window's header points to the companion [Remote Access Tool Blocker](https://github.com/pupontech/remote-access-tool-blocker), which stops remote-access tools from running again after the cleanup. Reports are uploaded to MicroBin only when at least one ScreenConnect instance is found. The window warns in red when the PC is not on power, keeps Start in sight and fits its dialogs to the screen. A ScreenConnect copy is now removed whatever its digital signature says (revoked certificate, unsigned, altered), and there is a Continue online button. Includes the end-to-end review fixes, the reviewed cleanup repairs, persistence selection checkboxes, staged KVRT in Offline mode,
-clear Online continuation choices and preserved Online attempts. Live elevated Windows acceptance
-is still required. Existing releases remain available; the installer command below downloads GitHub's Latest release.
-
 A Windows technician tool for PCs where a scammer got remote access through ScreenConnect. It usually
 gets there from an **invite email the user clicked** (a fake invoice, meeting or "document shared with
 you"), which installs ScreenConnect connected to the scammer's server.
