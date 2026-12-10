@@ -1118,6 +1118,7 @@ function Move-Next {
         $ui.StatusTitle.Text = 'Step ' + $a.StepId + ': ' + $a.Title
         $ui.StatusDetail.Text = ''
         $ui.Busy.IsIndeterminate = $true
+        $ui.Busy.Visibility = 'Visible'
         # Steps marked Destructive in gui\steps.json (5 removal, 7 AV uninstall, 8a power repair) cannot be
         # closed while they run (design 7); persistence cleanup locks once REMOVE has been typed.
         $script:CloseLock = [bool]$a.Destructive
@@ -1145,8 +1146,9 @@ function Complete-Run {
     $sess = $script:Session
     $script:ScanPauseRequested = $false; $script:ScanWaiting = $false
     Update-ScanControls
+    # No full bar under "Finished": it read as a heading rule and as success after warnings.
     $ui.Busy.IsIndeterminate = $false
-    $ui.Busy.Value = 1
+    $ui.Busy.Visibility = 'Collapsed'
     $ui.StatusTitle.Text = $(if ($sess.Stopped) { 'Stopped' } else { 'Finished' })
     $ui.StatusDetail.Text = ''
     Save-Session
