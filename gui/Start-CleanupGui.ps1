@@ -71,24 +71,31 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
 # scale was changed without signing out. So, BEFORE WPF loads: ask Windows for per-monitor awareness
 # (v2) and tell WPF to re-lay itself out when the window moves to another DPI. Either step failing just
 # leaves the window system aware, as it was.
+# The Win32 calls are declared in memory with Reflection.Emit, NOT Add-Type -TypeDefinition: that starts
+# the C# compiler (csc.exe) and writes to %TEMP%, more than a second of every start. If this fails the
+# window stays system DPI aware and shows no power warning; it still runs.
+$script:Native = $null
+try {
+    $nativeName = New-Object System.Reflection.AssemblyName 'SccGuiNative'
+    $nativeType = [AppDomain]::CurrentDomain.DefineDynamicAssembly($nativeName, [System.Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('SccGuiNative').DefineType('SccGuiNative', 'Public, Abstract, Sealed')
+    foreach ($def in @(
+            @('SetProcessDpiAwarenessContext', 'user32.dll', [bool], @([IntPtr])),
+            # SYSTEM_POWER_STATUS is 12 bytes: [0] AC line (0 = on battery), [2] battery percent (255 = unknown).
+            @('GetSystemPowerStatus', 'kernel32.dll', [bool], @([byte[]])))) {
+        $method = $nativeType.DefinePInvokeMethod($def[0], $def[1], 'Public, Static, PinvokeImpl', 'Standard', $def[2], [type[]]$def[3], 'Winapi', 'Auto')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $script:Native = $nativeType.CreateType()
+} catch { }
 $script:DpiMode = 'system (WPF default)'
 try {
-    if (-not ('SccGuiDpi' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiDpi { [DllImport("user32.dll", SetLastError = true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); }'
-    }
     [AppContext]::SetSwitch('Switch.System.Windows.DoNotScaleForDpiChanges', $false)
-    if ([SccGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
+    if ($script:Native::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
 
-# ---- power: is the mains connected (script-gui kit 2026-12-06.1) -------------------------------------
+# ---- power: is the mains connected (script-gui kit 2026-12-10.1) -------------------------------------
 # Read-only: GetSystemPowerStatus only. Nothing here changes a power setting or keeps Windows awake.
-$script:PowerApi = $false
-try {
-    if (-not ('SccGuiPower' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiPower { [StructLayout(LayoutKind.Sequential)] struct Status { public byte Line; public byte Flag; public byte Percent; public byte Saver; public int Life; public int FullLife; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status s); public static int Line() { Status s; return GetSystemPowerStatus(out s) ? s.Line : 255; } public static int Percent() { Status s; return GetSystemPowerStatus(out s) ? s.Percent : 255; } }'
-    }
-    $script:PowerApi = $true
-} catch { }
+$script:PowerApi = ($null -ne $script:Native)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
@@ -250,8 +257,9 @@ function Get-PowerSnapshot {
     # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
     # does not know, is not a warning.
     if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
-    $pct = [SccGuiPower]::Percent()
-    return [pscustomobject]@{ OnBattery = ([SccGuiPower]::Line() -eq 0); Percent = $(if ($pct -le 100) { $pct } else { $null }) }
+    $status = New-Object byte[] 12
+    if (-not $script:Native::GetSystemPowerStatus($status)) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    return [pscustomobject]@{ OnBattery = ($status[0] -eq 0); Percent = $(if ($status[2] -le 100) { [int]$status[2] } else { $null }) }
 }
 
 function Set-PowerWarning {
@@ -465,8 +473,14 @@ function New-DialogWindow {
         }
     }
     if ($TextInput -or $TypeWord) {
+        # The typed-word box says what goes in it, right above it (the message is above the detail list).
+        if ($TypeWord) {
+            $il = New-Object System.Windows.Controls.TextBlock
+            $il.Text = 'Type ' + $TypeWord + ' here to confirm:'; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
+            [void]$sp.Children.Add($il)
+        }
         $box = New-Object System.Windows.Controls.TextBox
-        $box.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
+        $box.Margin = New-Object System.Windows.Thickness(0, $(if ($TypeWord) { 4 } else { 12 }), 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
         $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
         $box.Background = Get-Brush 'Surface'; $box.Foreground = Get-Brush 'Foreground'; $box.BorderBrush = Get-Brush 'BorderStrong'
         $box.CaretBrush = Get-Brush 'Foreground'
@@ -674,7 +688,7 @@ function Resolve-Prompt {
         }
         'PersistRemove' {
             $r = Show-Dialog -Id 'PersistRemove' -Title 'Confirm persistence cleanup' -TypeWord 'REMOVE' `
-                -Message ('These exact persistence entries will be backed up and removed. Type REMOVE to confirm.') `
+                -Message ('These exact persistence entries will be backed up and removed.') `
                 -Detail $script:PersistenceSelectionText -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
             if ($r -and $r.Value -eq 'ok') { $send = $r.Text; $script:CloseLock = $true }
         }
@@ -702,6 +716,10 @@ function Show-Banner {
     $ui.BannerText.FontWeight = 'SemiBold'
     $ui.BannerText.Text = $Text
     $ui.Banner.Visibility = 'Visible'
+    # The banner sits at the top of the findings scroll area: scroll back up, or a technician who had
+    # scrolled down the findings would not see it.
+    $scroll = $ui.Banner.Parent.Parent
+    if ($scroll -is [System.Windows.Controls.ScrollViewer]) { $scroll.ScrollToTop() }
 }
 
 function Add-Fact {
@@ -1110,6 +1128,7 @@ function Move-Next {
         $ui.StatusTitle.Text = 'Step ' + $a.StepId + ': ' + $a.Title
         $ui.StatusDetail.Text = ''
         $ui.Busy.IsIndeterminate = $true
+        $ui.Busy.Visibility = 'Visible'
         # Steps marked Destructive in gui\steps.json (5 removal, 7 AV uninstall, 8a power repair) cannot be
         # closed while they run (design 7); persistence cleanup locks once REMOVE has been typed.
         $script:CloseLock = [bool]$a.Destructive
@@ -1137,8 +1156,9 @@ function Complete-Run {
     $sess = $script:Session
     $script:ScanPauseRequested = $false; $script:ScanWaiting = $false
     Update-ScanControls
+    # No full bar under "Finished": it read as a heading rule and as success after warnings.
     $ui.Busy.IsIndeterminate = $false
-    $ui.Busy.Value = 1
+    $ui.Busy.Visibility = 'Collapsed'
     $ui.StatusTitle.Text = $(if ($sess.Stopped) { 'Stopped' } else { 'Finished' })
     $ui.StatusDetail.Text = ''
     Save-Session
@@ -1165,7 +1185,9 @@ function Complete-Run {
     } elseif ($stageMissing.Count -gt 0) {
         Show-Banner ('Staging incomplete. Missing: ' + ($stageMissing -join ', ') + '. Fix the connection and run Stage tools again before taking this folder to the client PC.') 'warn'
     } elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
-        Show-Banner ('Finished with warnings (' + $warns + ' step(s) marked; first non-zero code ' + (Get-GuiFinalStatus $sess) + '). Review the steps marked with a warning.' + $tail) 'warn'
+        $rc = Get-GuiFinalStatus $sess
+        $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
+        Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.' + $tail) 'warn'
     } elseif ($sess.Mode -eq 'Stage') {
         Show-Banner 'Staging finished. Copy this whole folder to the client PC, then run the Offline half there.' 'ok'
     } else {
