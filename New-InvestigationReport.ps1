@@ -468,6 +468,11 @@ function Build-InstanceHtml {
 
     $installDirCreated = Get-Prop $inst 'InstallDirCreatedUtc'
 
+    $renamedHtml = ''
+    if ((Get-Prop $inst 'Renamed') -eq $true) {
+        $renamedHtml = "<div class='relay-box relay-missing'><div class='relay-label'>RENAMED COPY</div><div class='relay-value'>Found only by its ScreenConnect launch string</div><div class='relay-sub'>The service, folder or files do not carry the ScreenConnect name, so it was found by the launch string it is started with (session type, relay host, session ID). A renamed copy is a strong sign of an intruder. Automatic removal does not take it: stop and delete the service, end the process and quarantine the executable by hand (paths below).</div></div>"
+    }
+
     $relayHtml = ''
     if ([string]::IsNullOrWhiteSpace([string]$relayHost)) {
         $relayHtml = "<div class='relay-box relay-missing'><div class='relay-label'>RELAY HOST</div><div class='relay-value'>NOT DETERMINED</div><div class='relay-sub'>The tool could not extract a relay host for this instance (see Parse problems below, or the raw evidence files). Treat this instance as unverified until the relay host is confirmed manually - this is the field that separates an authorized install from an attacker's.</div></div>"
@@ -599,6 +604,7 @@ function Build-InstanceHtml {
     $cardHtml = @"
 <div class="instance-card">
   <h3>Instance: $(Fmt $title)</h3>
+  $renamedHtml
   $relayHtml
   <div class="key-facts">
     $sessionRow
