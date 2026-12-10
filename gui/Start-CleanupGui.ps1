@@ -71,24 +71,31 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
 # scale was changed without signing out. So, BEFORE WPF loads: ask Windows for per-monitor awareness
 # (v2) and tell WPF to re-lay itself out when the window moves to another DPI. Either step failing just
 # leaves the window system aware, as it was.
+# The Win32 calls are declared in memory with Reflection.Emit, NOT Add-Type -TypeDefinition: that starts
+# the C# compiler (csc.exe) and writes to %TEMP%, more than a second of every start. If this fails the
+# window stays system DPI aware and shows no power warning; it still runs.
+$script:Native = $null
+try {
+    $nativeName = New-Object System.Reflection.AssemblyName 'SccGuiNative'
+    $nativeType = [AppDomain]::CurrentDomain.DefineDynamicAssembly($nativeName, [System.Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('SccGuiNative').DefineType('SccGuiNative', 'Public, Abstract, Sealed')
+    foreach ($def in @(
+            @('SetProcessDpiAwarenessContext', 'user32.dll', [bool], @([IntPtr])),
+            # SYSTEM_POWER_STATUS is 12 bytes: [0] AC line (0 = on battery), [2] battery percent (255 = unknown).
+            @('GetSystemPowerStatus', 'kernel32.dll', [bool], @([byte[]])))) {
+        $method = $nativeType.DefinePInvokeMethod($def[0], $def[1], 'Public, Static, PinvokeImpl', 'Standard', $def[2], [type[]]$def[3], 'Winapi', 'Auto')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $script:Native = $nativeType.CreateType()
+} catch { }
 $script:DpiMode = 'system (WPF default)'
 try {
-    if (-not ('SccGuiDpi' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiDpi { [DllImport("user32.dll", SetLastError = true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); }'
-    }
     [AppContext]::SetSwitch('Switch.System.Windows.DoNotScaleForDpiChanges', $false)
-    if ([SccGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
+    if ($script:Native::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
 
-# ---- power: is the mains connected (script-gui kit 2026-12-06.1) -------------------------------------
+# ---- power: is the mains connected (script-gui kit 2026-12-10.1) -------------------------------------
 # Read-only: GetSystemPowerStatus only. Nothing here changes a power setting or keeps Windows awake.
-$script:PowerApi = $false
-try {
-    if (-not ('SccGuiPower' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiPower { [StructLayout(LayoutKind.Sequential)] struct Status { public byte Line; public byte Flag; public byte Percent; public byte Saver; public int Life; public int FullLife; } [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status s); public static int Line() { Status s; return GetSystemPowerStatus(out s) ? s.Line : 255; } public static int Percent() { Status s; return GetSystemPowerStatus(out s) ? s.Percent : 255; } }'
-    }
-    $script:PowerApi = $true
-} catch { }
+$script:PowerApi = ($null -ne $script:Native)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
@@ -250,8 +257,9 @@ function Get-PowerSnapshot {
     # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
     # does not know, is not a warning.
     if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
-    $pct = [SccGuiPower]::Percent()
-    return [pscustomobject]@{ OnBattery = ([SccGuiPower]::Line() -eq 0); Percent = $(if ($pct -le 100) { $pct } else { $null }) }
+    $status = New-Object byte[] 12
+    if (-not $script:Native::GetSystemPowerStatus($status)) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    return [pscustomobject]@{ OnBattery = ($status[0] -eq 0); Percent = $(if ($status[2] -le 100) { [int]$status[2] } else { $null }) }
 }
 
 function Set-PowerWarning {
