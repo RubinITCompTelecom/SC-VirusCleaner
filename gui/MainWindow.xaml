@@ -21,7 +21,8 @@
     <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#E8ECF1"/>
     <SolidColorBrush x:Key="Brush.Foreground" Color="#17202A"/>
     <SolidColorBrush x:Key="Brush.Muted" Color="#566271"/>
-    <SolidColorBrush x:Key="Brush.Subtle" Color="#8A95A1"/>
+    <!-- Subtle is still text (STEPS, footer, credit): at least 4.5:1 on Background and Surface. -->
+    <SolidColorBrush x:Key="Brush.Subtle" Color="#65707D"/>
     <SolidColorBrush x:Key="Brush.Border" Color="#DCE2E9"/>
     <SolidColorBrush x:Key="Brush.BorderStrong" Color="#C2CBD5"/>
     <SolidColorBrush x:Key="Brush.Primary" Color="#2457C5"/>
@@ -55,7 +56,7 @@
       <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#202935"/>
       <SolidColorBrush x:Key="Brush.Foreground" Color="#E5EAF0"/>
       <SolidColorBrush x:Key="Brush.Muted" Color="#A2ADB9"/>
-      <SolidColorBrush x:Key="Brush.Subtle" Color="#6B7682"/>
+      <SolidColorBrush x:Key="Brush.Subtle" Color="#8792A0"/>
       <SolidColorBrush x:Key="Brush.Border" Color="#29323D"/>
       <SolidColorBrush x:Key="Brush.BorderStrong" Color="#3A4451"/>
       <SolidColorBrush x:Key="Brush.Primary" Color="#5D8EEF"/>
