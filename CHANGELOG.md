@@ -3,6 +3,14 @@
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
 
+## [Unreleased] - GUI: faster start, readable on small and dark screens (script-gui kit 2026-12-10.1)
+- GUI: the window no longer starts the C# compiler on every start (the screen-scaling and power-status calls are declared with Reflection.Emit instead of `Add-Type`), and the console output pump does less work per chunk of script output. In the kit this cut median start from 2.4 s to 1.6 s.
+- GUI: the finish banner scrolls with the findings and results, so the status card, the review bar with its Continue button and the buttons below keep their room on a small screen or under the power warning. When the banner appears, the list scrolls back to the top so it is in view.
+- GUI: when a run ends the progress bar is hidden. A full blue bar under "Finished" read as success even after warnings.
+- GUI: the warning banner reads "Finished, but 1 step reported a problem (exit code 2). Check the marked steps in the list and the console output." instead of "Finished with warnings (1 step(s) marked; first non-zero code 2)".
+- GUI: tick boxes (share the report, installer files in the removal confirmation) follow the light and dark theme; they were white squares in dark mode. Faint text (STEPS, footer) has at least 4.5:1 contrast.
+- GUI: the persistence-cleanup confirmation labels its box "Type REMOVE here to confirm:". The typed word, the gate and what is sent are unchanged.
+
 ## [1.8.13-beta.7] - 2026-12-08 - Choose which installer files to quarantine; Remote Access Tool Blocker in the header
 - GUI: the removal confirmation shows the ScreenConnect installer files found in user folders as tick boxes, all ticked. Ticked files are moved to quarantine; an unticked file is left where it is. The instance list (REMOVE / KEEP) is unchanged. When only installer files were found, the box no longer talks about instances.
 - GUI: the removal confirmation no longer asks you to type REMOVE (owner, 2026-12-08). One click on the red **Remove** button confirms; **Do not remove** or closing the box still removes nothing. The persistence-cleanup confirmation still asks for the typed word. The engine is unchanged: the window still sends its own `y` (or `y skip ...`).

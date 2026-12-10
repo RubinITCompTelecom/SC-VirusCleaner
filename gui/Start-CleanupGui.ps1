@@ -716,6 +716,10 @@ function Show-Banner {
     $ui.BannerText.FontWeight = 'SemiBold'
     $ui.BannerText.Text = $Text
     $ui.Banner.Visibility = 'Visible'
+    # The banner sits at the top of the findings scroll area: scroll back up, or a technician who had
+    # scrolled down the findings would not see it.
+    $scroll = $ui.Banner.Parent.Parent
+    if ($scroll -is [System.Windows.Controls.ScrollViewer]) { $scroll.ScrollToTop() }
 }
 
 function Add-Fact {

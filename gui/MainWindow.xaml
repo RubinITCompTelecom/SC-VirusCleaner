@@ -450,7 +450,7 @@
             <StackPanel x:Name="SharePanel" Margin="48,-4,0,12" Visibility="Collapsed">
               <CheckBox x:Name="CbShare" IsChecked="True" Foreground="{DynamicResource Brush.Foreground}"
                         Content="Share the sanitized report (read-only link, deleted after one week)"/>
-              <TextBlock Style="{StaticResource Text.Muted}" FontSize="12" Margin="22,4,0,0" TextWrapping="Wrap"
+              <TextBlock Style="{StaticResource Text.Muted}" FontSize="12" Margin="25,4,0,0" TextWrapping="Wrap"
                          Text="Nothing personal is sent: no computer name (an anonymous PC ID is used), no user or account names, no network address of this PC, no passwords, keys, documents or raw settings, and user folder names are hidden. Sent: the ScreenConnect relay hosts, instance IDs, file names and hashes, and install dates. This is not a report to ConnectWise; it gives you one link with what ConnectWise needs. Untick to keep everything on this PC."/>
             </StackPanel>
             <RadioButton x:Name="RbDetect" GroupName="Mode" Style="{StaticResource ModeCard}">
