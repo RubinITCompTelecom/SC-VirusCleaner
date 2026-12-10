@@ -22,7 +22,7 @@ function Check([bool]$Ok, [string]$Name) {
 $work = Join-Path $env:TEMP ('scc-keep-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $work -Force
 
-function New-Findings([string]$Dir, [switch]$Empty) {
+function New-Findings([string]$Dir, [switch]$Empty, [switch]$Installers, [int]$InstallerCount = 1) {
     $null = New-Item -ItemType Directory -Path $Dir -Force
     $mk = {
         param($id, $relay, $dir)
@@ -47,14 +47,24 @@ function New-Findings([string]$Dir, [switch]$Empty) {
         OtherTargets = @()
     }
     if ($Empty) { $doc.ScreenConnect.Instances = @() }
+    if ($Installers) {
+        $names = @('ScreenConnect.ClientSetup.exe', 'ScreenConnect.Client.exe', 'ScreenConnect.ClientSetup (1).exe', 'screenconnect.msi')
+        $doc.ScreenConnect['InstallerFiles'] = @(for ($f = 0; $f -lt $InstallerCount; $f++) {
+            [ordered]@{
+                Path = ('C:\Users\victim\Downloads\' + $names[$f]); Owner = 'victim'; Folder = 'Downloads'
+                SizeBytes = 123; ModifiedUtc = '2026-12-01 10:00:00'; Sha256 = (('AB', 'CD', 'EF', '12')[$f] * 32); MatchedBy = 'file name'
+                SignatureStatus = 'Valid'; SignerSubject = 'CN="ConnectWise, LLC"'; ProductName = 'ScreenConnect'
+            }
+        })
+    }
     $path = Join-Path $Dir 'findings.json'
     $doc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8
     return $path
 }
 
-function Invoke-Review([string]$Name, [string[]]$Switches, [string]$Stdin, [switch]$NoInstances) {
+function Invoke-Review([string]$Name, [string[]]$Switches, [string]$Stdin, [switch]$NoInstances, [switch]$Installers, [int]$InstallerCount = 1) {
     $dir = Join-Path $work $Name
-    $findings = New-Findings (Join-Path $dir 'detect\RUN_1') -Empty:$NoInstances
+    $findings = New-Findings (Join-Path $dir 'detect\RUN_1') -Empty:$NoInstances -Installers:$Installers -InstallerCount $InstallerCount
     $wd = Join-Path $dir 'wd'
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'powershell.exe'
@@ -167,6 +177,54 @@ try {
     Check ($r.Out -match 'nosuchid') '-KeepIdentifier unknown part is named in the error'
     $r = Invoke-Review 'allthree' @('-KeepIdentifier', 'aaaa1111aaaa1111,bbbb2222bbbb2222,cccc3333cccc3333') "y`n"
     Check ($r.Exit -eq 0 -and $null -eq $r.Plan -and @($r.Kept.Kept).Count -eq 3) '-KeepIdentifier naming all three: nothing to remove, all recorded as kept'
+
+    Write-Host 'Installer files in user folders' -ForegroundColor Cyan
+    $r = Invoke-Review 'inst-only' @() "y`n" -NoInstances -Installers
+    Check ($r.Out -notmatch 'nothing to remove' -and $r.Out -match 'ScreenConnect\.ClientSetup\.exe') 'installer file only: listed, not "nothing to remove"'
+    Check ($null -ne $r.Plan -and $r.Plan.Decision -eq 'ALL_REMOVE' -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1 -and @($r.Plan.ScreenConnectInstances).Count -eq 0) 'installer file only: plan carries the file, no instances'
+    $r = Invoke-Review 'inst-only-n' @() "n`n" -NoInstances -Installers
+    Check ($null -eq $r.Plan) 'installer file only, answer n: no plan, nothing removed'
+    $r = Invoke-Review 'inst-keepid' @('-KeepIdentifier', 'aaaa1111aaaa1111') "y`n" -NoInstances -Installers
+    Check ($r.Exit -eq 0 -and $null -ne $r.Plan -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1) 'installer file only with -KeepIdentifier: no instance to keep, file still planned'
+    $r = Invoke-Review 'inst-keepall' @('-KeepIdentifier', 'aaaa1111aaaa1111,bbbb2222bbbb2222,cccc3333cccc3333') "y`n" -Installers
+    Check ($null -ne $r.Plan -and $r.Plan.Decision -eq 'PARTIAL_REMOVE' -and @($r.Plan.ScreenConnectInstances).Count -eq 0 -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1) 'all instances kept: installer file is still quarantined (PARTIAL_REMOVE)'
+    $r = Invoke-Review 'inst-both' @() "y`n" -Installers
+    Check ($null -ne $r.Plan -and @($r.Plan.ScreenConnectInstances).Count -eq 3 -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1) 'instances and installer file in one plan'
+    $out3 = Join-Path $work 'inst-both\report.html'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ToolRoot 'New-InvestigationReport.ps1') -FindingsJson (Join-Path $work 'inst-both\detect\RUN_1\findings.json') -OutputPath $out3 | Out-Null
+    $html3 = if (Test-Path -LiteralPath $out3) { Get-Content -LiteralPath $out3 -Raw } else { '' }
+    Check ($html3 -match 'installer files in user folders \(1\)' -and $html3 -match 'ScreenConnect\.ClientSetup\.exe') 'report lists the installer file'
+
+    Write-Host 'Installer files: leave some in place ("y skip N")' -ForegroundColor Cyan
+    $r = Invoke-Review 'inst-list' @() "n`n" -NoInstances -Installers -InstallerCount 3
+    Check ($r.Out -match '\[1\] C:\\Users\\victim\\Downloads\\ScreenConnect\.ClientSetup\.exe' -and $r.Out -match '\[3\] C:\\Users\\victim\\Downloads\\ScreenConnect\.ClientSetup \(1\)\.exe') 'installer files are numbered in the list'
+    Check ($r.Out -match 'y skip 2,3') 'the console says how to leave installer files in place'
+    $r = Invoke-Review 'inst-skip2' @() "y skip 2`n" -NoInstances -Installers -InstallerCount 3
+    Check ($r.Exit -eq 0 -and $null -ne $r.Plan) 'y skip 2: a plan is written'
+    Check ((@($r.Plan.ScreenConnectInstallerFiles) | ForEach-Object { Split-Path -Leaf $_.Path }) -join '|' -eq 'ScreenConnect.ClientSetup.exe|ScreenConnect.ClientSetup (1).exe') 'y skip 2: files 1 and 3 are planned for quarantine'
+    Check ((@($r.Plan.LeftInstallerFiles) | ForEach-Object { Split-Path -Leaf $_.Path }) -join '|' -eq 'ScreenConnect.Client.exe') 'y skip 2: plan records file 2 as left in place'
+    Check ($r.Plan.Decision -eq 'PARTIAL_REMOVE') 'y skip 2: decision PARTIAL_REMOVE'
+    Check ($r.Kept -and @($r.Kept.LeftInstallerFiles).Count -eq 1 -and @($r.Kept.Kept).Count -eq 0) 'y skip 2: kept-instances.json records the file left in place'
+    Check ($r.Out -match 'LEFT IN PLACE') 'y skip 2: the console says which file stays'
+    $r = Invoke-Review 'inst-skipall' @() "yes skip 1,2,3`n" -NoInstances -Installers -InstallerCount 3
+    Check ($r.Exit -eq 0 -and $null -eq $r.Plan) 'all installer files skipped, no instance: no plan, nothing removed'
+    Check ($r.Kept -and @($r.Kept.LeftInstallerFiles).Count -eq 3) 'all installer files skipped: all three recorded as left in place'
+    Check ($r.Out -match 'Nothing left to remove') 'all installer files skipped: says nothing is left to remove'
+    $r = Invoke-Review 'inst-skipbad' @() "y skip 4`ny skip x`nn`n" -NoInstances -Installers -InstallerCount 3
+    Check ($r.Exit -eq 0 -and -not $r.Timeout -and $null -eq $r.Plan) 'a number outside the list is never guessed: asked again, then n removes nothing'
+    Check (([regex]::Matches($r.Out, 'Remove all detected ScreenConnect instances\? \[y/N\]')).Count -eq 3) 'the question is printed again after each answer that is not understood'
+    $r = Invoke-Review 'inst-yeah' @() "yeah`nn`n" -NoInstances -Installers -InstallerCount 2
+    Check ($null -eq $r.Plan) 'with installer files, an unclear yes-like answer is asked again, never taken as yes'
+    $r = Invoke-Review 'inst-both-skip' @() "y skip 1`n" -Installers -InstallerCount 2
+    Check ($null -ne $r.Plan -and @($r.Plan.ScreenConnectInstances).Count -eq 3 -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1 -and @($r.Plan.LeftInstallerFiles).Count -eq 1) 'instances and installer files: y skip 1 removes all instances and quarantines only file 2'
+    $r = Invoke-Review 'inst-keep-skip' @('-SelectKeep') "2`ny skip 2`n" -Installers -InstallerCount 2
+    Check ($null -ne $r.Plan -and (Ids $r.Plan.ScreenConnectInstances) -eq 'aaaa1111aaaa1111,cccc3333cccc3333' -and @($r.Plan.ScreenConnectInstallerFiles).Count -eq 1 -and @($r.Kept.Kept).Count -eq 1 -and @($r.Kept.LeftInstallerFiles).Count -eq 1) 'select mode plus y skip: kept instance and left file are both recorded'
+    $out4 = Join-Path $work 'inst-skip2\report.html'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ToolRoot 'New-InvestigationReport.ps1') -FindingsJson (Join-Path $work 'inst-skip2\detect\RUN_1\findings.json') -KeptInstances (Join-Path $work 'inst-skip2\wd\kept-instances.json') -OutputPath $out4 | Out-Null
+    $html4 = if (Test-Path -LiteralPath $out4) { Get-Content -LiteralPath $out4 -Raw } else { '' }
+    Check ($html4 -match 'installer files in user folders \(3 - 1 left in place\)' -and ([regex]::Matches($html4, 'LEFT IN PLACE by the technician')).Count -eq 1) 'report marks the one installer file left in place'
+    $r = Invoke-Review 'noinst-x' @() "x`ny`n"
+    Check ($null -ne $r.Plan -and @($r.Plan.ScreenConnectInstances).Count -eq 3) 'no installer files: the answer is read as before (x asked again, then y removes)'
 
     Write-Host 'Plan the removal engine will receive' -ForegroundColor Cyan
     $r = Invoke-Review 'engine' @('-SelectKeep') "2`ny`n"

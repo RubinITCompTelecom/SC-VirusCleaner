@@ -1,6 +1,8 @@
-# ScreenConnect Cleanup
+# SC-VirusCleaner
 
-> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/screenconnect-cleanup](https://github.com/RubinITCompTelecom/screenconnect-cleanup). Make changes in [pupontech/screenconnect-cleanup](https://github.com/pupontech/screenconnect-cleanup).
+*Formerly ScreenConnect Cleanup. Releases up to 1.8.13-beta.5 carry the old name.*
+
+> Designed by [pupontech](https://github.com/pupontech) in collaboration with Rubin IT. A read-only mirror of this repository is kept at [RubinITCompTelecom/SC-VirusCleaner](https://github.com/RubinITCompTelecom/SC-VirusCleaner). Make changes in [pupontech/SC-VirusCleaner](https://github.com/pupontech/SC-VirusCleaner).
 
 > **Microsoft Defender may flag this tool. It is a false positive.** The tool does what malware
 > removers do: it finds and removes a remote-access program, moves files to quarantine, runs
@@ -16,11 +18,6 @@
 > **Allow on device** (or **Restore**). Do not turn Defender off. Please also report the false positive to
 > Microsoft at <https://www.microsoft.com/wdsi/filesubmission> so it stops being flagged.
 
-**BETA: 1.8.13-beta.3.** Download the [Latest beta release](https://github.com/pupontech/screenconnect-cleanup/releases/tag/v1.8.13-beta.3).
-A ScreenConnect copy is now removed whatever its digital signature says (revoked certificate, unsigned, altered), and there is a Continue online button. Includes the end-to-end review fixes, the reviewed cleanup repairs, persistence selection checkboxes, staged KVRT in Offline mode,
-clear Online continuation choices and preserved Online attempts. Live elevated Windows acceptance
-is still required. Existing releases remain available; the installer command below downloads GitHub's Latest release.
-
 A Windows technician tool for PCs where a scammer got remote access through ScreenConnect. It usually
 gets there from an **invite email the user clicked** (a fake invoice, meeting or "document shared with
 you"), which installs ScreenConnect connected to the scammer's server.
@@ -28,13 +25,20 @@ you"), which installs ScreenConnect connected to the scammer's server.
 **Antivirus will not catch it.** ScreenConnect is a legitimate, signed program that IT companies use
 every day, so no AV treats it as a virus. This tool finds every ScreenConnect instance, shows **which
 relay server each one calls home to** (the only reliable way to tell the scammer's copy from the
-customer's own IT), removes the ones you choose, checks what else was left behind to start up with
+customer's own IT), removes the ones you choose, moves any ScreenConnect installer left in a user's
+Downloads, Desktop, Documents or Temp folder to quarantine, checks what else was left behind to start up with
 Windows, runs the AV scanners for any other malware, and writes a report.
+
+**After the cleanup, keep it from coming back.** Use this tool together with
+[Remote Access Tool Blocker](https://github.com/pupontech/remote-access-tool-blocker). It blocks
+ScreenConnect, AnyDesk, TeamViewer, RustDesk and about 50 other remote-access tools with Windows App
+Control rules, so the scammer cannot simply talk the user into installing another one. Check first that
+the customer does not rely on one of those tools for their own IT support. The window's header links to it.
 
 ---
 
 ```powershell
-irm https://raw.githubusercontent.com/pupontech/screenconnect-cleanup/main/install-latest.ps1 | iex
+irm https://raw.githubusercontent.com/pupontech/SC-VirusCleaner/main/install-latest.ps1 | iex
 ```
 
 Read [`install-latest.ps1`](install-latest.ps1) first if you prefer; it only downloads, verifies,
@@ -103,10 +107,11 @@ controlled by ...*.
 1. **Take the PC off the network** (unplug the cable, turn Wi-Fi off) if a session might still be live.
    If ScreenConnect is in the tray, stage the tools on a separate computer first (see above).
 2. Run **Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
-   example the customer's own support agent). Type `REMOVE` to confirm; the button stays disabled
-   until you do.
+   example the customer's own support agent). The confirmation lists them, with any ScreenConnect
+   installer files from user folders as tick boxes (all ticked; untick a file to leave it in place).
+   Click the red **Remove** button to confirm.
 
-   ![Removal confirmation: lists REMOVE and KEEP per instance, needs REMOVE typed](docs/images/gui-confirm-remove.png)
+   ![Removal confirmation: REMOVE and KEEP per instance, installer files as tick boxes, one-click Remove](docs/images/gui-confirm-remove.png)
 
 3. When asked to open the review windows, say **Yes** and go through them (see below).
 4. Read the report. It opens by itself and a copy is left on the Desktop.
@@ -153,7 +158,7 @@ the user can tamper with it between the two halves):
 | `report.html` | The investigation report (also copied to the Desktop). Instances, relay hosts, install dates, startup items found, before/after diff, scanner results, a credential-reset checklist. |
 | `report-after-scans.html` | Online half: the report rebuilt after the scanners. This is the one that is shared. |
 | `connectwise-report.zip` | Sanitized package (report JSON, technician summary, manifest) for the ConnectWise Trust Center. **Never sent automatically.** |
-| `quarantine\...`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. |
+| `quarantine\...`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. ScreenConnect installer files found in users' Downloads, Desktop, Documents and Temp folders go to `quarantine\installer-files\`. |
 | `detect\`, snapshots, `logs\` | Raw evidence, before/after snapshots and every step's log. |
 
 **Sharing (your choice).** The Online choice has a tick box, *Share the sanitized report*, ticked by

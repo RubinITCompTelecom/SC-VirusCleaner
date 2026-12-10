@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================================
-rem  START-HERE-GUI.bat - the ScreenConnect Cleanup WINDOW (docs\14-gui-architecture.md).
+rem  START-HERE-GUI.bat - the SC-VirusCleaner WINDOW (docs\14-gui-architecture.md).
 rem  Same start-up as START-HERE.bat (one UAC request, battery check, keep-awake),
 rem  then it opens gui\Start-CleanupGui.ps1 instead of running the steps in this
 rem  console. The window runs the same scripts START-HERE.bat runs, one at a time.
@@ -18,7 +18,7 @@ rem  Pure ASCII, no BOM, CRLF.
 rem ============================================================================
 
 rem ---- Capture our own path/args BEFORE enabling delayed expansion --------
-rem Same reason as START-HERE.bat: a folder name such as "screenconnect-cleanup-v1.8.8 (1)"
+rem Same reason as START-HERE.bat: a folder name such as "SC-VirusCleaner-v1.8.8 (1)"
 rem breaks cmd because %~dp0 / %~f0 expand at PARSE time and the ( ) inside a ( ... )
 rem block end it early. Delayed expansion (!VAR!) is substituted at RUN time.
 set "SCC_DP0=%~dp0"
@@ -37,7 +37,7 @@ if not defined SCC_RUNNER_CHILD (
     set "SCC_RUNNER_RC=!errorlevel!"
     exit /b !SCC_RUNNER_RC!
 )
-title ScreenConnect Cleanup (window)
+title SC-VirusCleaner (window)
 
 set "SCC_ELEV_ATTEMPTED=0"
 for %%A in (!SCC_ARGS!) do (
@@ -91,7 +91,7 @@ if not exist "!SCC_DP0!gui\Start-CleanupGui.ps1" (
 )
 
 echo.
-echo  ScreenConnect Cleanup - opening the window. Leave this console open.
+echo  SC-VirusCleaner - opening the window. Leave this console open.
 echo.
 rem -STA is required for WPF. The window runs elevated because this console is.
 powershell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "!SCC_DP0!gui\Start-CleanupGui.ps1"

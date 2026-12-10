@@ -22,7 +22,7 @@ $removalTest = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'RUN-REMOVAL-T
 $bundleBuilder = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'make-deploy-bundle.sh'))
 
 # --- START-HERE.bat guided runner ---
-Check 'compact guided title exists' ($startHere.Contains('SCREENCONNECT CLEANUP - guided run'))
+Check 'compact guided title exists' ($startHere.Contains('SC-VIRUSCLEANER - guided run'))
 Check 'compact stage map exists' ($startHere.Contains('1 toolpack  2 preflight  3 snapshot  4 detect  5 remove'))
 Check 'compact second stage map excludes Tikun' ($startHere.Contains('6 scanners  7 AV uninstall  8 diff  9 report') -and -not $startHere.Contains('Tikun'))
 Check 'stage labels use compact slash form' ($startHere.Contains('STEP 1/9: Tool pack + KVRT/ESET staging (Malwarebytes fallback at Step 6)') -and $startHere.Contains('STEP 9/9: Report') -and -not $startHere.Contains('/10:'))

@@ -91,7 +91,7 @@ try {
     Check ($bundler -match 'D="\$PKG/files"' -and $bundler -match 'cp "\$SRC/packaging/START-HERE-GUI\.bat" "\$PKG/START-HERE-GUI\.bat"') 'the bundler puts everything in files\ and only this launcher on top'
 
     Write-Host 'Runtime: the package layout, in folders with spaces and parentheses' -ForegroundColor Cyan
-    foreach ($case in @(@{ Name = 'plain'; Folder = 'screenconnect-cleanup' }, @{ Name = 'parentheses'; Folder = 'screenconnect-cleanup (1)' })) {
+    foreach ($case in @(@{ Name = 'plain'; Folder = 'SC-VirusCleaner' }, @{ Name = 'parentheses'; Folder = 'SC-VirusCleaner (1)' })) {
         $pkg = New-Package $case.Folder
         $r = Invoke-TopLauncher $pkg ('pkg-' + $case.Name)
         Check ($r.Exit -eq 0) ($case.Name + ': the top launcher finished with exit 0')

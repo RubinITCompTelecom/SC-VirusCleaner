@@ -1,5 +1,5 @@
 <#
-  Start-CleanupGui.ps1 - the ScreenConnect Cleanup window (docs/14-gui-architecture.md).
+  Start-CleanupGui.ps1 - the SC-VirusCleaner window (docs/14-gui-architecture.md).
 
   A third front end, not a third engine: every step is a child powershell.exe running the same
   script START-HERE.bat runs, with the same arguments, one at a time. This file only wires
@@ -71,14 +71,31 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
 # scale was changed without signing out. So, BEFORE WPF loads: ask Windows for per-monitor awareness
 # (v2) and tell WPF to re-lay itself out when the window moves to another DPI. Either step failing just
 # leaves the window system aware, as it was.
+# The Win32 calls are declared in memory with Reflection.Emit, NOT Add-Type -TypeDefinition: that starts
+# the C# compiler (csc.exe) and writes to %TEMP%, more than a second of every start. If this fails the
+# window stays system DPI aware and shows no power warning; it still runs.
+$script:Native = $null
+try {
+    $nativeName = New-Object System.Reflection.AssemblyName 'SccGuiNative'
+    $nativeType = [AppDomain]::CurrentDomain.DefineDynamicAssembly($nativeName, [System.Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('SccGuiNative').DefineType('SccGuiNative', 'Public, Abstract, Sealed')
+    foreach ($def in @(
+            @('SetProcessDpiAwarenessContext', 'user32.dll', [bool], @([IntPtr])),
+            # SYSTEM_POWER_STATUS is 12 bytes: [0] AC line (0 = on battery), [2] battery percent (255 = unknown).
+            @('GetSystemPowerStatus', 'kernel32.dll', [bool], @([byte[]])))) {
+        $method = $nativeType.DefinePInvokeMethod($def[0], $def[1], 'Public, Static, PinvokeImpl', 'Standard', $def[2], [type[]]$def[3], 'Winapi', 'Auto')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $script:Native = $nativeType.CreateType()
+} catch { }
 $script:DpiMode = 'system (WPF default)'
 try {
-    if (-not ('SccGuiDpi' -as [type])) {
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SccGuiDpi { [DllImport("user32.dll", SetLastError = true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); }'
-    }
     [AppContext]::SetSwitch('Switch.System.Windows.DoNotScaleForDpiChanges', $false)
-    if ([SccGuiDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
+    if ($script:Native::SetProcessDpiAwarenessContext([IntPtr](-4))) { $script:DpiMode = 'per-monitor v2' }
 } catch { }
+
+# ---- power: is the mains connected (script-gui kit 2026-12-10.1) -------------------------------------
+# Read-only: GetSystemPowerStatus only. Nothing here changes a power setting or keeps Windows awake.
+$script:PowerApi = ($null -ne $script:Native)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $PSScriptRoot 'Gui.Core.psm1') -Force
@@ -89,7 +106,7 @@ try { $script:Version = ([IO.File]::ReadAllText((Join-Path $ToolRoot 'VERSION'))
 # ---- elevation: the launcher elevates once; the window never asks again ----------------------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $AllowNotElevated) {
-    [void][System.Windows.MessageBox]::Show("This window must run as administrator.`n`nClose it and start START-HERE-GUI.bat, which asks for administrator rights once.", 'ScreenConnect Cleanup', 'OK', 'Warning')
+    [void][System.Windows.MessageBox]::Show("This window must run as administrator.`n`nClose it and start START-HERE-GUI.bat, which asks for administrator rights once.", 'SC-VirusCleaner', 'OK', 'Warning')
     exit 1
 }
 
@@ -101,8 +118,8 @@ $controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot','StepperHos
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
-'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'RootGrid', 'HeaderCard', 'StatusCard',
-'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint'
+'RowConsole', 'ColStepper', 'LinkRubinIt', 'LinkPupontech', 'BtnRatBlocker', 'RatBlockerPanel', 'RatBlockerTitle', 'RatBlockerText', 'RootGrid', 'HeaderCard', 'StatusCard',
+'ScanControls', 'BtnPauseScan', 'BtnStopScan', 'ScanControlHint', 'PowerWarning', 'PowerWarningTitle', 'PowerWarningDetail'
 $missing = @()
 foreach ($n in $controlNames) {
     $c = $win.FindName($n)
@@ -130,6 +147,7 @@ $script:DlgValue = $null
 $script:DlgChecks = @{}
 $script:DlgText = $null
 $script:ConsoleSaved = Set-GuiConsoleEncoding
+$script:PowerCheckedAt = 0
 $script:ShareUrl = ''
 # The share step printed "MICROBIN UPLOAD: skipped; ..." (ticked, but no server configured): its reason.
 $script:ShareSkipped = ''
@@ -232,6 +250,31 @@ function Add-ConsoleLines {
 function Add-ConsoleNote {
     param([string]$Text)
     Add-ConsoleLines @('[GUI] ' + $Text)
+}
+
+# ---- power warning (script-gui kit 2026-12-06.1) -----------------------------------------------
+function Get-PowerSnapshot {
+    # OnBattery is true only when Windows says the mains is disconnected. A desktop, or a state Windows
+    # does not know, is not a warning.
+    if (-not $script:PowerApi) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    $status = New-Object byte[] 12
+    if (-not $script:Native::GetSystemPowerStatus($status)) { return [pscustomobject]@{ OnBattery = $false; Percent = $null } }
+    return [pscustomobject]@{ OnBattery = ($status[0] -eq 0); Percent = $(if ($status[2] -le 100) { [int]$status[2] } else { $null }) }
+}
+
+function Set-PowerWarning {
+    param([bool]$OnBattery, $Percent = $null)
+    if (-not $OnBattery) { $ui.PowerWarning.Visibility = 'Collapsed'; return }
+    $ui.PowerWarningDetail.Text = 'Plug in the charger now' + $(if ($null -ne $Percent) { ' (battery ' + $Percent + '%)' } else { '' }) + '. A removal or scan that loses power stops halfway.'
+    $ui.PowerWarning.Visibility = 'Visible'
+}
+
+function Update-PowerWarning {
+    # Asked of Windows at most every 2 seconds, from the window's one timer. Display only.
+    $now = [Environment]::TickCount
+    if ($script:PowerCheckedAt -ne 0 -and [Math]::Abs($now - $script:PowerCheckedAt) -lt 2000) { return }
+    $script:PowerCheckedAt = $now
+    try { $p = Get-PowerSnapshot; Set-PowerWarning -OnBattery $p.OnBattery -Percent $p.Percent } catch { }
 }
 
 # ---- stepper -----------------------------------------------------------------------------------
@@ -362,10 +405,12 @@ function New-DialogWindow {
     # Builds (does not show) one modal dialog in the window's design tokens. See Show-Dialog.
     param(
         [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = ''
+        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
     )
     $w = New-Object System.Windows.Window
     $w.Title = $Title; $w.SizeToContent = 'WidthAndHeight'; $w.MaxWidth = 660; $w.ResizeMode = 'NoResize'
+    # Never taller than the screen: the content scrolls and the buttons stay in sight.
+    $w.MaxHeight = [System.Windows.SystemParameters]::WorkArea.Height
     $w.ShowInTaskbar = $false; $w.WindowStartupLocation = 'CenterOwner'
     if ($win.IsLoaded) { $w.Owner = $win }
     # A dialog is its own window and does not see the main window's resources, so it gets a copy of
@@ -375,7 +420,6 @@ function New-DialogWindow {
     $w.FontFamily = $win.FontFamily; $w.FontSize = $win.FontSize
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($w, [System.Windows.Media.TextOptions]::GetTextFormattingMode($win))
     $sp = New-Object System.Windows.Controls.StackPanel
-    $sp.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
     $head = New-Object System.Windows.Controls.TextBlock
     $head.Text = $Title; $head.FontSize = 15; $head.FontWeight = 'SemiBold'; $head.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
     $head.Foreground = Get-Brush 'Foreground'
@@ -394,6 +438,12 @@ function New-DialogWindow {
     $tag = @{ Checks = @{}; Text = $null; Word = $TypeWord; Gated = @() }
     $checkHost = $sp
     if (@($Checks).Count -gt 0) {
+        if ($ChecksLabel) {
+            $cl = New-Object System.Windows.Controls.TextBlock
+            $cl.Text = $ChecksLabel; $cl.FontWeight = 'SemiBold'; $cl.TextWrapping = 'Wrap'; $cl.MaxWidth = 610
+            $cl.Margin = New-Object System.Windows.Thickness(0, 14, 0, 0); $cl.Foreground = Get-Brush 'Foreground'
+            [void]$sp.Children.Add($cl)
+        }
         $checkHost = New-Object System.Windows.Controls.StackPanel
         $scroll = New-Object System.Windows.Controls.ScrollViewer
         $scroll.MaxHeight = 260; $scroll.MaxWidth = 610
@@ -423,8 +473,14 @@ function New-DialogWindow {
         }
     }
     if ($TextInput -or $TypeWord) {
+        # The typed-word box says what goes in it, right above it (the message is above the detail list).
+        if ($TypeWord) {
+            $il = New-Object System.Windows.Controls.TextBlock
+            $il.Text = 'Type ' + $TypeWord + ' here to confirm:'; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
+            [void]$sp.Children.Add($il)
+        }
         $box = New-Object System.Windows.Controls.TextBox
-        $box.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
+        $box.Margin = New-Object System.Windows.Thickness(0, $(if ($TypeWord) { 4 } else { 12 }), 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
         $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
         $box.Background = Get-Brush 'Surface'; $box.Foreground = Get-Brush 'Foreground'; $box.BorderBrush = Get-Brush 'BorderStrong'
         $box.CaretBrush = Get-Brush 'Foreground'
@@ -436,9 +492,11 @@ function New-DialogWindow {
     foreach ($b in $Buttons) {
         $btn = New-Object System.Windows.Controls.Button
         $btn.Content = $b.Text; $btn.Tag = $b.Value
-        # Neutral buttons everywhere; only the approval that needs the typed word looks like what it does.
+        # Neutral buttons everywhere; only an approval that removes something looks like what it does:
+        # the one gated on a typed word (NeedsWord) or one marked Danger (a one-click approval).
         $needs = ($TypeWord -and (Test-ButtonNeedsWord $b))
-        Set-ButtonStyle $btn $(if ($needs) { 'Danger' } else { 'Secondary' })
+        $danger = $(if ($b -is [System.Collections.IDictionary]) { [bool]$b['Danger'] } else { [bool]($b.PSObject.Properties['Danger'] -and $b.Danger) })
+        Set-ButtonStyle $btn $(if ($needs -or $danger) { 'Danger' } else { 'Secondary' })
         if ($needs) { $btn.IsEnabled = $false; $tag.Gated += $btn }
         $btn.add_Click({
                 param($s, $e)
@@ -455,9 +513,17 @@ function New-DialogWindow {
         $gated = $tag.Gated; $word = $TypeWord; $boxRef = $tag.Text
         $boxRef.add_TextChanged({ param($s, $e) foreach ($g in $gated) { $g.IsEnabled = (([string]$boxRef.Text) -ceq $word) } }.GetNewClosure())
     }
-    [void]$sp.Children.Add($wp)
+    # Everything above the buttons scrolls; the buttons are always the last child of the root.
+    $scrollAll = New-Object System.Windows.Controls.ScrollViewer
+    $scrollAll.VerticalScrollBarVisibility = 'Auto'; $scrollAll.HorizontalScrollBarVisibility = 'Disabled'
+    $scrollAll.MaxHeight = [Math]::Max(160, [System.Windows.SystemParameters]::WorkArea.Height - 150)
+    $scrollAll.Content = $sp
+    $root = New-Object System.Windows.Controls.StackPanel
+    $root.Margin = New-Object System.Windows.Thickness(22, 18, 22, 18)
+    [void]$root.Children.Add($scrollAll)
+    [void]$root.Children.Add($wp)
     $w.Tag = $tag
-    $w.Content = $sp
+    $w.Content = $root
     return $w
 }
 
@@ -471,7 +537,7 @@ function Show-Dialog {
     # (case-sensitive), so the approval is the technician's own typing, never a button alone.
     param(
         [string]$Id, [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = ''
+        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
     )
     if ($script:TestMode) {
         $t = Get-TestAnswer $Id
@@ -484,7 +550,7 @@ function Show-Dialog {
         return [pscustomobject]@{ Value = [string]$t.Value; Checks = $ticked; Text = $(if ($t.PSObject.Properties['Text']) { [string]$t.Text } else { '' }) }
     }
     $script:DlgValue = $null; $script:DlgChecks = @{}; $script:DlgText = $null
-    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -TypeWord $TypeWord
+    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -TypeWord $TypeWord -ChecksLabel $ChecksLabel
     $script:InDialog = $true
     try { [void]$w.ShowDialog() } finally { $script:InDialog = $false }
     if ($null -eq $script:DlgValue) { return $null }
@@ -518,14 +584,32 @@ function Get-PersistenceCandidateChecks {
 
 function Get-RemovalPlanText {
     # The exact instances the confirmation covers: what the findings say, minus what the technician marked KEEP.
-    $view = Get-GuiFindingsView -Path $script:Session.FindingsJson
+    # Installer files are not listed here: the confirmation shows them as tick boxes (Get-InstallerFileChecks).
+    param($View)
+    if (-not $View) { $View = Get-GuiFindingsView -Path $script:Session.FindingsJson }
     $keep = @($script:Session.Answers['KeepIdentifiers'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
     $lines = @()
-    foreach ($i in $view.Instances) {
+    foreach ($i in $View.Instances) {
         $tag = $(if ($keep -contains $i.Identifier.ToLowerInvariant()) { 'KEEP   ' } else { 'REMOVE ' })
         $lines += ($tag + $(if ($i.Relay) { $i.Relay } else { '(no relay host)' }) + '   ' + $i.Identifier)
     }
     return ($lines -join "`r`n")
+}
+
+function Get-InstallerFileChecks {
+    # One tick box per ScreenConnect installer file, all ticked (= quarantine). Key = the file's number in
+    # the findings list, which is the number Invoke-ReviewAndRemove.ps1 expects after "y skip".
+    param($View)
+    return @(@($View.InstallerFiles) | ForEach-Object { [pscustomobject]@{ Key = ('InstallerFile' + $_.Number); Text = $_.Path; Checked = $true; Number = $_.Number } })
+}
+
+function Get-RemoveConfirmAnswer {
+    # The line sent to the engine's removal question: its own y, plus "skip" and the numbers of the
+    # installer files the technician unticked (they stay where they are).
+    param([string]$Accept, $FileChecks, $Ticked)
+    $skip = @(@($FileChecks) | Where-Object { -not ($Ticked -and $Ticked[$_.Key]) } | ForEach-Object { [int]$_.Number })
+    if ($skip.Count -eq 0) { return $Accept }
+    return ($Accept + ' skip ' + ($skip -join ','))
 }
 
 function Resolve-Prompt {
@@ -558,10 +642,23 @@ function Resolve-Prompt {
             if ($r) { $send = $r.Value }
         }
         'RemoveConfirm' {
-            $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' -TypeWord 'REMOVE' `
-                -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Files are quarantined, never deleted. Instances marked KEEP are not touched.' + "`r`n`r`nType REMOVE to confirm.") `
-                -Detail (Get-RemovalPlanText) -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-            if ($r -and $r.Value -eq 'ok') { $send = $row.Accept; $script:CloseLock = $true }
+            $view = Get-GuiFindingsView -Path $script:Session.FindingsJson
+            $fileChecks = @(Get-InstallerFileChecks -View $view)
+            $planText = Get-RemovalPlanText -View $view
+            $msg = @()
+            if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
+            if ($fileChecks.Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
+            $msg += 'Files are quarantined, never deleted.'
+            # One click on the red Remove button confirms (owner, 2026-12-08: no typed word here).
+            # Closing the box with the window X still sends the engine's refusing n.
+            $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' `
+                -Message (($msg -join ' ') + "`r`n`r`nClick Remove to confirm.") `
+                -Detail $planText -Checks $fileChecks -ChecksLabel $(if ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
+                -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+            if ($r -and $r.Value -eq 'ok') {
+                $send = Get-RemoveConfirmAnswer -Accept $row.Accept -FileChecks $fileChecks -Ticked $r.Checks
+                $script:CloseLock = $true
+            }
         }
         'MbInstallDone' {
             $r = Show-Dialog -Id 'MbInstallDone' -Title 'Malwarebytes installation' -Message 'Finish the Malwarebytes installation in its own window. This step will not continue automatically. When the installation is finished, click the button below.' -Buttons @(
@@ -591,7 +688,7 @@ function Resolve-Prompt {
         }
         'PersistRemove' {
             $r = Show-Dialog -Id 'PersistRemove' -Title 'Confirm persistence cleanup' -TypeWord 'REMOVE' `
-                -Message ('These exact persistence entries will be backed up and removed. Type REMOVE to confirm.') `
+                -Message ('These exact persistence entries will be backed up and removed.') `
                 -Detail $script:PersistenceSelectionText -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
             if ($r -and $r.Value -eq 'ok') { $send = $r.Text; $script:CloseLock = $true }
         }
@@ -619,6 +716,10 @@ function Show-Banner {
     $ui.BannerText.FontWeight = 'SemiBold'
     $ui.BannerText.Text = $Text
     $ui.Banner.Visibility = 'Visible'
+    # The banner sits at the top of the findings scroll area: scroll back up, or a technician who had
+    # scrolled down the findings would not see it.
+    $scroll = $ui.Banner.Parent.Parent
+    if ($scroll -is [System.Windows.Controls.ScrollViewer]) { $scroll.ScrollToTop() }
 }
 
 function Add-Fact {
@@ -703,6 +804,17 @@ function Show-Findings {
         [void]$ui.CardsHost.Children.Add($hint)
     }
     foreach ($inst in $view.Instances) { [void]$ui.CardsHost.Children.Add((New-InstanceCard -Inst $inst -Total $n -Choose:$Choose)) }
+    if (@($view.InstallerFiles).Count -gt 0) {
+        $ih = New-Object System.Windows.Controls.TextBlock
+        $ih.Text = 'ScreenConnect installer files in user folders: ' + @($view.InstallerFiles).Count + ' (you choose which ones to quarantine when you confirm the removal)'
+        $ih.FontWeight = 'SemiBold'; $ih.TextWrapping = 'Wrap'; $ih.Margin = New-Object System.Windows.Thickness(0, 6, 0, 4)
+        [void]$ui.CardsHost.Children.Add($ih)
+        foreach ($p in @($view.InstallerFiles)) {
+            $it = New-Object System.Windows.Controls.TextBlock
+            $it.Text = $p.Path; $it.TextWrapping = 'Wrap'; $it.Foreground = Get-Brush 'Muted'; $it.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            [void]$ui.CardsHost.Children.Add($it)
+        }
+    }
     if ($view.ParseIssueCount -gt 0) {
         $pi = New-Object System.Windows.Controls.TextBlock
         $pi.Text = 'Parse problems: ' + $view.ParseIssueCount + ' (see the report).'; $pi.Foreground = Get-Brush 'DangerFg'; $pi.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
@@ -881,7 +993,7 @@ function Start-Run {
             # half has no removal step, so starting it here used to go straight to the scanners and the
             # cleanup never ran. Ask: clean up first (the one-go sequence START-HERE.bat runs: removal,
             # then the scanners), or scanners only. Closing the box starts nothing.
-            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Offline half) run was found for this PC, so the Online half has nothing to continue. Staging the tools does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and type REMOVE), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
+            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Offline half) run was found for this PC, so the Online half has nothing to continue. Staging the tools does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and click Remove), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
                 @{ Text = 'Clean up first, then scan'; Value = 'full' }, @{ Text = 'Scanners only'; Value = 'scan' })
             if (-not $r) { Add-ConsoleNote 'No run started: the cleanup-or-scanners question was closed.'; if ($script:AutoStart) { $win.Close() }; return }
             if ($r.Value -eq 'full') {
@@ -896,7 +1008,7 @@ function Start-Run {
         # The offline half's run folder is created locked; when that fails nothing runs (fail closed).
         $msg = $_.Exception.Message
         Add-ConsoleNote ('No run started: ' + $msg)
-        if (-not $script:TestMode) { [void][System.Windows.MessageBox]::Show(('No run was started.' + "`n`n" + $msg), 'ScreenConnect Cleanup', 'OK', 'Error') }
+        if (-not $script:TestMode) { [void][System.Windows.MessageBox]::Show(('No run was started.' + "`n`n" + $msg), 'SC-VirusCleaner', 'OK', 'Error') }
         if ($script:AutoStart) { $win.Close() }
         return
     }
@@ -1016,6 +1128,7 @@ function Move-Next {
         $ui.StatusTitle.Text = 'Step ' + $a.StepId + ': ' + $a.Title
         $ui.StatusDetail.Text = ''
         $ui.Busy.IsIndeterminate = $true
+        $ui.Busy.Visibility = 'Visible'
         # Steps marked Destructive in gui\steps.json (5 removal, 7 AV uninstall, 8a power repair) cannot be
         # closed while they run (design 7); persistence cleanup locks once REMOVE has been typed.
         $script:CloseLock = [bool]$a.Destructive
@@ -1043,8 +1156,9 @@ function Complete-Run {
     $sess = $script:Session
     $script:ScanPauseRequested = $false; $script:ScanWaiting = $false
     Update-ScanControls
+    # No full bar under "Finished": it read as a heading rule and as success after warnings.
     $ui.Busy.IsIndeterminate = $false
-    $ui.Busy.Value = 1
+    $ui.Busy.Visibility = 'Collapsed'
     $ui.StatusTitle.Text = $(if ($sess.Stopped) { 'Stopped' } else { 'Finished' })
     $ui.StatusDetail.Text = ''
     Save-Session
@@ -1071,7 +1185,9 @@ function Complete-Run {
     } elseif ($stageMissing.Count -gt 0) {
         Show-Banner ('Staging incomplete. Missing: ' + ($stageMissing -join ', ') + '. Fix the connection and run Stage tools again before taking this folder to the client PC.') 'warn'
     } elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
-        Show-Banner ('Finished with warnings (' + $warns + ' step(s) marked; first non-zero code ' + (Get-GuiFinalStatus $sess) + '). Review the steps marked with a warning.' + $tail) 'warn'
+        $rc = Get-GuiFinalStatus $sess
+        $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
+        Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.' + $tail) 'warn'
     } elseif ($sess.Mode -eq 'Stage') {
         Show-Banner 'Staging finished. Copy this whole folder to the client PC, then run the Offline half there.' 'ok'
     } else {
@@ -1182,7 +1298,10 @@ function Show-RunSummary {
         if ($s.Status -eq 'Skipped') { Add-SummaryLine 'Report share' ('not shared - ' + $s.Message) 'Muted' }
         elseif ($s.Status -eq 'Done' -and -not [bool]$Sess.Answers['ShareReport']) { Add-SummaryLine 'Report share' 'not shared - you unticked sharing. The report and connectwise-report.zip are on this PC only.' 'Muted' }
         elseif ($s.Status -ne 'Done') { Add-SummaryLine 'Report share' ('failed - ' + $s.Message + ' The local report is kept.') 'DangerFg' }
-        elseif ($script:ShareSkipped) { Add-SummaryLine 'Report share' ('NOT shared - ' + $script:ShareSkipped + ' (microbin-url.txt beside the tool is empty). The report and connectwise-report.zip are on this PC only.') 'WarningFg' }
+        elseif ($script:ShareSkipped) {
+            if ($script:ShareSkipped -match 'MicroBin server URL') { Add-SummaryLine 'Report share' ('NOT shared - ' + $script:ShareSkipped + ' (microbin-url.txt beside the tool is empty). The report and connectwise-report.zip are on this PC only.') 'WarningFg' }
+            else { Add-SummaryLine 'Report share' ('not shared - ' + $script:ShareSkipped + '. The report and connectwise-report.zip are on this PC only.') 'Muted' }
+        }
         elseif ($script:ShareUrl) { Add-SummaryLine 'Report shared - paste link' $script:ShareUrl -Selectable }
         elseif ($Sess.Phase -eq 'OFFLINE') { Add-SummaryLine 'Report' 'package built on this PC, not uploaded (the Online half shares it)' 'Muted' }
         else { Add-SummaryLine 'Report share' 'done (no paste link was printed)' 'Muted' }
@@ -1309,10 +1428,29 @@ if ($SelfTest) {
         if ($approve.IsEnabled) { [void]$fails.Add($Name + ': clearing the box leaves the approve button enabled') }
         if ($approve.Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add($Name + ': the approve button is not styled as Danger') }
     }
-    Test-Gate 'RemoveConfirm' (New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
+    # The ScreenConnect removal confirmation is one click (no typed word): Remove is enabled, red, and there is no text box.
+    $oneClick = New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+    $ocButtons = @($oneClick.Content.Children[$oneClick.Content.Children.Count - 1].Children)
+    if (-not $ocButtons[0].IsEnabled -or $null -ne $oneClick.Tag.Text) { [void]$fails.Add('RemoveConfirm: the Remove button needs more than one click') }
+    if ($ocButtons[0].Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the Remove button is not styled as Danger') }
+    if ($ocButtons[1].Style -eq $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the refusing button is styled as Danger') }
     Test-Gate 'PersistRemove' (New-DialogWindow -Title 'Confirm persistence cleanup' -Message 'x' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
     $plain = New-DialogWindow -Title 'Plain' -Message 'x' -Buttons @(@{ Text = 'Continue'; Value = 'go' })
     if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a dialog without a typed word has its button disabled') }
+    # A tall dialog (long detail, many tick boxes) fits the screen: its body scrolls, its buttons stay in sight.
+    $tallChecks = @(for ($index = 0; $index -lt 80; $index++) { [pscustomobject]@{ Key = [string]($index + 1); Text = ('Item ' + $index); Checked = $false } })
+    $tall = New-DialogWindow -Title 'Tall' -Message 'x' -Detail (@(1..60) -join "`r`n") -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks $tallChecks
+    if ($tall.Content.Children[0] -isnot [System.Windows.Controls.ScrollViewer] -or $tall.Content.Children[0].MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height - 100 -or $tall.MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height) { [void]$fails.Add('a tall dialog can grow past the screen, so its buttons could be out of sight') }
+    if ($tall.Content.Children[$tall.Content.Children.Count - 1] -isnot [System.Windows.Controls.WrapPanel]) { [void]$fails.Add('the dialog buttons are not below the scrolling part') }
+    # Power warning: big, red, with the battery level; gone once the charger is in.
+    Set-PowerWarning -OnBattery $true -Percent 43
+    if ($ui.PowerWarning.Visibility -ne 'Visible' -or $ui.PowerWarningDetail.Text -notmatch 'battery 43%') { [void]$fails.Add('the not-on-power warning is not shown when the PC runs on its battery') }
+    if ([double]$ui.PowerWarningTitle.FontSize -lt 18 -or $ui.PowerWarningTitle.Text -cne 'THIS COMPUTER IS NOT CONNECTED TO POWER' -or $ui.PowerWarning.Background.Color -ne (Get-Brush 'DangerSolid').Color) { [void]$fails.Add('the not-on-power warning is not big and red') }
+    Set-PowerWarning -OnBattery $false
+    if ($ui.PowerWarning.Visibility -ne 'Collapsed') { [void]$fails.Add('the not-on-power warning stays after the charger is plugged in') }
+    if (-not $script:PowerApi -or (Get-PowerSnapshot).OnBattery -isnot [bool]) { [void]$fails.Add('Windows could not be asked whether the mains is connected') }
+    # Start is pinned below the list of modes, so it never scrolls out of sight.
+    if ([System.Windows.Controls.DockPanel]::GetDock($ui.BtnStart) -ne 'Bottom' -or $ui.BtnStart.Parent -ne $ui.StartPanel) { [void]$fails.Add('the Start button is not pinned below the list of modes') }
     # Both palettes define the same tokens, and every token the script asks for exists.
     $light = @($win.Resources.Keys | Where-Object { ([string]$_).StartsWith('Brush.') } | ForEach-Object { [string]$_ } | Sort-Object)
     $dark = @($win.Resources['Theme.Dark'].Keys | Where-Object { $_ -is [string] -and $_.StartsWith('Brush.') } | Sort-Object)
@@ -1321,11 +1459,13 @@ if ($SelfTest) {
     foreach ($m in [regex]::Matches($src, "Get-Brush '(\w+)'")) { if ($light -notcontains ('Brush.' + $m.Groups[1].Value)) { [void]$fails.Add('unknown token: ' + $m.Groups[1].Value) } }
     if ($RenderPng) {
         # Test hook: draw the removal confirmation (not shown) to a PNG, to look at the dialog design.
-        $dw = New-DialogWindow -Title 'Confirm removal' -TypeWord 'REMOVE' `
-            -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Files are quarantined, never deleted. Instances marked KEEP are not touched.' + "`r`n`r`nType REMOVE to confirm.") `
+        $dw = New-DialogWindow -Title 'Confirm removal' `
+            -Message ('ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched. Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is. Files are quarantined, never deleted.' + "`r`n`r`nClick Remove to confirm.") `
             -Detail ("REMOVE  evil.example.net:8041   aaaa1111aaaa1111`r`nKEEP    support.customer.example:443   bbbb2222bbbb2222") `
-            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-        $dw.Tag.Text.Text = 'REMOV'
+            -Checks @([pscustomobject]@{ Key = 'InstallerFile1'; Text = 'C:\Users\jdoe\Downloads\ScreenConnect.ClientSetup.exe'; Checked = $true },
+                [pscustomobject]@{ Key = 'InstallerFile2'; Text = 'C:\Users\jdoe\Downloads\invoice.exe'; Checked = $false }) `
+            -ChecksLabel 'Installer files in user folders (ticked = quarantine):' `
+            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
         $content = $dw.Content; $dw.Content = $null
         $frame = New-Object System.Windows.Controls.Border
         foreach ($k in @($dw.Resources.Keys)) { $frame.Resources[$k] = $dw.Resources[$k] }
@@ -1346,7 +1486,7 @@ if ($SelfTest) {
 $ui.BtnPauseScan.add_Click({ Invoke-ScanPause })
 $ui.BtnStopScan.add_Click({ Invoke-ScanStop })
 $channelLabel = $(if ($script:Version -match '(?i)(?:^|[.-])alpha(?:[.-]|$)') { 'ALPHA  ' } else { '' })
-$ui.TitleText.Text = 'ScreenConnect Cleanup  ' + $channelLabel + 'v' + $script:Version
+$ui.TitleText.Text = 'SC-VirusCleaner  ' + $channelLabel + 'v' + $script:Version
 $win.Title = $ui.TitleText.Text
 $ui.RbOffline.Tag = 'Offline'; $ui.RbOnline.Tag = 'Online'; $ui.RbDetect.Tag = 'Detect'; $ui.RbStage.Tag = 'Stage'
 foreach ($rb in $ui.RbOffline, $ui.RbOnline, $ui.RbDetect, $ui.RbStage) {
@@ -1387,7 +1527,7 @@ $ui.BtnContinueOnline.add_Click({
         Start-Run 'Online'
     })
 $ui.BtnRestart.add_Click({
-        $ans = [System.Windows.MessageBox]::Show("The report was opened above. Restart closes apps without warning and may lose unsaved work.`n`nCommand: shutdown /r /t 0 /f`n`nRestart now?", 'ScreenConnect Cleanup', 'YesNo', 'Warning')
+        $ans = [System.Windows.MessageBox]::Show("The report was opened above. Restart closes apps without warning and may lose unsaved work.`n`nCommand: shutdown /r /t 0 /f`n`nRestart now?", 'SC-VirusCleaner', 'YesNo', 'Warning')
         if ($ans -eq 'Yes') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d /c "shutdown /r /t 0 /f"' }
     })
 $ui.BtnOpenRitRoot.add_Click({ if (Test-Path -LiteralPath $RitRoot -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $RitRoot + '"') } })
@@ -1399,7 +1539,7 @@ $ui.BtnCopy.add_Click({ try { [System.Windows.Clipboard]::SetText($ui.ConsoleBox
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(250)
 $timer.add_Tick({
-        try { Invoke-Tick }
+        try { Update-PowerWarning; Invoke-Tick }
         catch {
             $msg = 'GUI error: ' + $_.Exception.Message
             try { Add-ConsoleNote $msg } catch { }
@@ -1418,7 +1558,7 @@ $win.add_Closing({
         try {
             if ($script:Child -and -not $script:Child.Finished) {
                 if ($script:CloseLock) {
-                    [void][System.Windows.MessageBox]::Show('Removal or an uninstall is in progress. Closing now can leave the PC half cleaned. Wait for this step to finish.', 'ScreenConnect Cleanup', 'OK', 'Warning')
+                    [void][System.Windows.MessageBox]::Show('Removal or an uninstall is in progress. Closing now can leave the PC half cleaned. Wait for this step to finish.', 'SC-VirusCleaner', 'OK', 'Warning')
                     $e.Cancel = $true
                     return
                 }
@@ -1427,12 +1567,12 @@ $win.add_Closing({
                 $isScanner = ($script:Action -and @('6a', '6b', '6c') -contains $script:Action.StepId)
                 if (-not $script:AutoStart) {
                     $q = $(if ($isScanner) { 'A scanner is still open. Close this window? The scanner window stays open; finish or close it yourself.' } else { 'A step is still running. Stop it and close? (Nothing has been approved for removal in this step yet.)' })
-                    $ans = [System.Windows.MessageBox]::Show($q, 'ScreenConnect Cleanup', 'YesNo', 'Question')
+                    $ans = [System.Windows.MessageBox]::Show($q, 'SC-VirusCleaner', 'YesNo', 'Question')
                     if ($ans -ne 'Yes') { $e.Cancel = $true; return }
                 }
                 if ($isScanner) { Stop-GuiChild $script:Child -KeepDescendants } else { Stop-GuiChild $script:Child }
             } elseif ($script:Action -and $script:Action.Kind -eq 'Ask' -and -not $script:AutoStart) {
-                $ans = [System.Windows.MessageBox]::Show('The run is waiting for your choice. Close the window? Nothing has been changed by this step yet.', 'ScreenConnect Cleanup', 'YesNo', 'Question')
+                $ans = [System.Windows.MessageBox]::Show('The run is waiting for your choice. Close the window? Nothing has been changed by this step yet.', 'SC-VirusCleaner', 'YesNo', 'Question')
                 if ($ans -ne 'Yes') { $e.Cancel = $true }
             }
         } finally {
@@ -1445,7 +1585,7 @@ $win.add_Closing({
         try {
             $errDir = $(if ($script:Session -and $script:Session.RunRoot) { Join-Path $script:Session.RunRoot 'logs' } else { $env:TEMP })
             [IO.File]::AppendAllText((Join-Path $errDir 'gui-error.log'), (Get-Date -Format 's') + ' ' + $e.Exception.ToString() + "`r`n")
-            [void][System.Windows.MessageBox]::Show(('The window hit an error and will keep running a running step untouched:' + "`n`n" + $e.Exception.Message), 'ScreenConnect Cleanup', 'OK', 'Warning')
+            [void][System.Windows.MessageBox]::Show(('The window hit an error and will keep running a running step untouched:' + "`n`n" + $e.Exception.Message), 'SC-VirusCleaner', 'OK', 'Warning')
         } catch { }
         $e.Handled = $true
     })
@@ -1480,9 +1620,15 @@ function Update-CompactLayout {
         $ui.HeaderCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 6) } else { New-Object System.Windows.Thickness(18, 12, 18, 12) })
         $ui.HeaderCard.Margin = $(if ($short) { New-Object System.Windows.Thickness(0, 0, 0, 8) } else { New-Object System.Windows.Thickness(0, 0, 0, 12) })
         $ui.TitleText.FontSize = $(if ($short) { 16 } else { 19 })
+        $ui.PowerWarningTitle.FontSize = $(if ($short) { 18 } else { 26 })
         $ui.StatusCard.Padding = $(if ($short) { New-Object System.Windows.Thickness(14, 6, 14, 8) } else { New-Object System.Windows.Thickness(16, 12, 16, 12) })
         $script:Compact.Height = $short
     }
+    # The Remote Access Tool Blocker panel in the header. Short window: the sentence goes. Narrow window:
+    # only the button stays, named after the tool, so the PC / mode line next to it does not wrap.
+    $ui.RatBlockerText.Visibility = $(if ($narrow -or $short) { 'Collapsed' } else { 'Visible' })
+    $ui.RatBlockerTitle.Visibility = $(if ($narrow) { 'Collapsed' } else { 'Visible' })
+    $ui.BtnRatBlocker.Content = $(if ($narrow) { 'Remote Access Tool Blocker ' } else { 'Get the blocker ' }) + [char]0x2197
 }
 function Update-TextMode {
     # Display text is sharpest at 100%; at higher scales Ideal text looks better. Follows the monitor.
@@ -1503,6 +1649,11 @@ foreach ($link in $ui.LinkRubinIt, $ui.LinkPupontech) {
             $e.Handled = $true
         })
 }
+# The header's Remote Access Tool Blocker button: same rule, its page opens through Explorer.
+$ui.BtnRatBlocker.add_Click({
+        param($s, $e)
+        try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + [string]$s.Tag + '"') } catch { }
+    })
 
 function Save-WindowPng {
     # Test hook: render THIS window's own visual tree to a PNG (never a screen capture).

@@ -166,7 +166,7 @@ function Start-DownloadFast {
         $bitsJobId = $null
         try {
             Say ("  (BITS) " + $Label) 'DarkGray'
-            $job = Start-BitsTransfer -Source $Url -Destination $OutFile -DisplayName ('ScreenConnect-Cleanup: ' + $Label) -Asynchronous -ErrorAction Stop
+            $job = Start-BitsTransfer -Source $Url -Destination $OutFile -DisplayName ('SC-VirusCleaner: ' + $Label) -Asynchronous -ErrorAction Stop
             $bitsJobId = $job.JobId
             if (-not $Quiet) {
                 # The script suppresses IWR's expensive progress renderer

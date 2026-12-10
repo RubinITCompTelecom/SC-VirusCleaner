@@ -24,8 +24,11 @@ function Show-Dialog {
     Check ($null -eq $dw.Tag.Text) 'candidate dialog has no numeric input field'
     Check ($dw.Tag.Checks.Count -eq 12) 'all candidates are available beyond the old 30-line tail'
     Check (@($dw.Tag.Checks.Values | Where-Object { $_.IsChecked }).Count -eq 0) 'every candidate starts unchecked'
-    $scroll = @($dw.Content.Children | Where-Object { $_ -is [Windows.Controls.ScrollViewer] })[0]
-    Check ($scroll.MaxHeight -eq 260 -and $scroll.Content.Children.Count -eq 12) 'candidate list scrolls with buttons outside it'
+    # The dialog body (everything above the buttons) is itself a ScrollViewer; the candidate list is a
+    # second, shorter one inside it. The buttons are the last child of the root, outside both.
+    $body = $dw.Content.Children[0].Content
+    $scroll = @($body.Children | Where-Object { $_ -is [Windows.Controls.ScrollViewer] })[0]
+    Check ($scroll.MaxHeight -eq 260 -and $scroll.Content.Children.Count -eq 12 -and $dw.Content.Children[$dw.Content.Children.Count - 1] -is [Windows.Controls.WrapPanel]) 'candidate list scrolls with buttons outside it'
     foreach ($key in $script:Tick) { $dw.Tag.Checks[$key].IsChecked = $true }
     $values = @{}
     foreach ($key in $dw.Tag.Checks.Keys) { $values[$key] = [bool]$dw.Tag.Checks[$key].IsChecked }

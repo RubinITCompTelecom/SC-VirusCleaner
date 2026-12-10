@@ -1,4 +1,4 @@
-# Copies the NEWEST published release (notes + files) of pupontech/screenconnect-cleanup onto the RubinITCompTelecom
+# Copies the NEWEST published release (notes + files) of pupontech/SC-VirusCleaner onto the RubinITCompTelecom
 # mirror. mirror.yml pushes branches and tags only; GitHub Releases and their files are not part of a git push.
 #
 # This file lives in the SOURCE repo (like mirror.yml) so that mirror.yml carries it to the mirror, where it runs.
@@ -26,10 +26,11 @@ concurrency:
 
 jobs:
   releases:
-    if: github.repository == 'RubinITCompTelecom/screenconnect-cleanup'
+    # both names: the mirror repo was renamed from screenconnect-cleanup to SC-VirusCleaner
+    if: github.repository == 'RubinITCompTelecom/SC-VirusCleaner' || github.repository == 'RubinITCompTelecom/screenconnect-cleanup'
     runs-on: ubuntu-latest
     env:
-      SRC: pupontech/screenconnect-cleanup
+      SRC: pupontech/SC-VirusCleaner
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Copy the newest release

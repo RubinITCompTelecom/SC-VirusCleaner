@@ -11,7 +11,7 @@ Everything in this repo was built and verified off-box (Linux + PowerShell 7);
 **The release zip (from 1.8.12-gui-alpha.3 on) is laid out like this - copy the whole extracted folder:**
 
 ```
-screenconnect-cleanup\
+SC-VirusCleaner\
   START-HERE-GUI.bat      <- the only file at the top: double-click it to open the window
   files\                  <- everything else, exactly the list below (scripts, the console
                              launchers START-HERE*.bat, gui\, tools\, docs\, VERSION, manifests)
@@ -67,7 +67,7 @@ Do **not** copy:
 - any `*.output`, test artifacts, or old scan output folders.
 
 A prebuilt zip with exactly the layout above is produced by
-`make-deploy-bundle.sh` (Linux side) as `../screenconnect-cleanup-deploy.zip`.
+`make-deploy-bundle.sh` (Linux side) as `../SC-VirusCleaner-deploy.zip`.
 
 > **Note (2026-08-25, updated 2026-08-27):** `tools/Get-ToolPack.ps1` (Sysinternals
 > pack: download + hash-verify from the official Microsoft
@@ -113,7 +113,7 @@ registry/power-plan change, or runtime file is created. Direct `sc-cleanup.ps1`
 runs do not start either helper.
 
 ```
-1. Copy screenconnect-cleanup-deploy.zip to the machine (USB / secure share).
+1. Copy SC-VirusCleaner-deploy.zip to the machine (USB / secure share).
 2. Right-click -> Properties -> Unblock (if downloaded), then extract,
    e.g. to C:\RIT-SCC\tool.
 3. Open an elevated PowerShell in that folder.
@@ -146,8 +146,10 @@ powershell -File .\detect-remote-access.ps1 [-Target screenconnect,anydesk] [-Al
 
 After the final report exists, the report step builds a **sanitized local
 package** and shares the sanitized report JSON to the configured MicroBin
-server. MicroBin is the only share path - there is no authenticated relay
-upload and no ZIP is sent anywhere.
+server when at least one ScreenConnect instance is found. MicroBin is the only
+share path - there is no authenticated relay upload and no ZIP is sent
+anywhere. When no ScreenConnect instance is found, the local package is kept on
+disk and nothing is uploaded.
 
 The local run folder keeps:
 

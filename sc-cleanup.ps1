@@ -1,5 +1,5 @@
 <# 
-  sc-cleanup.ps1  -  Top-level stage runner for the ScreenConnect Cleanup Tool pipeline
+  sc-cleanup.ps1  -  Top-level stage runner for the SC-VirusCleaner pipeline
 
   Runs the full incident investigation pipeline in order:
   Stage 0: Preflight
@@ -67,7 +67,7 @@ if (($ResetLocalGpo -or $AllowManagedDevice) -and -not $RepairPowerOptions) {
 # -----------------------------------------------------------------------------
 # Constants & script metadata
 # -----------------------------------------------------------------------------
-$ScriptVersion = '1.8.13-beta.3'
+$ScriptVersion = '1.8.13-beta.7'
 $ScriptName = 'sc-cleanup.ps1'
 $PipelineStages = @(
     @{ Id = 0; Name = 'Preflight';            SkipFlag = '' },
@@ -402,7 +402,7 @@ try {
 
 Write-Host ""
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  ScreenConnect Cleanup Tool  v$ScriptVersion" -ForegroundColor Cyan
+Write-Host "  SC-VirusCleaner  v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "  Pipeline: $($PipelineStages.Count) stages" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "Host: $hostName  |  OS: $osCaption"
@@ -593,7 +593,7 @@ $stage0Result = Invoke-Stage -StageId 0 -StageName 'Preflight' -SkipFlag '' -Sta
             Add-Content -Path $MasterLogPath -Value "Restore point: FAILED - helper unavailable" -Encoding UTF8
         } else {
             Write-StageLog "Ensuring System Restore is enabled, then creating the restore point..."
-            $restorePoint = Invoke-SccRestorePoint -Description ("ScreenConnect Cleanup - " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -IsElevated $isAdmin -IsServerSku $isServer
+            $restorePoint = Invoke-SccRestorePoint -Description ("SC-VirusCleaner - " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -IsElevated $isAdmin -IsServerSku $isServer
             foreach ($restoreLine in @($restorePoint.LogLines)) {
                 Write-StageLog $restoreLine.Text $restoreLine.Level
             }
@@ -762,8 +762,14 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     # element is the empty array itself) - "Found 1 instance" with no real
     # data, which is why nothing was ever found to remove.
     if ($screenConnect) { $instances = Get-JsonItems (Get-PropertyValue $screenConnect 'Instances') }
+    # ScreenConnect installer files left in user folders (Downloads, Desktop,
+    # Documents, Temp). Same rule as the instances: approved together, moved
+    # to quarantine, never deleted.
+    $installerFiles = @()
+    if ($screenConnect) { $installerFiles = Get-JsonItems (Get-PropertyValue $screenConnect 'InstallerFiles') }
     $removeInstances = New-Object System.Collections.ArrayList
     Write-StageLog ("Found " + $instances.Count + " ScreenConnect instance(s).")
+    Write-StageLog ("Found " + $installerFiles.Count + " ScreenConnect installer file(s) in user folders.")
 
     $instanceNumber = 0
     foreach ($instance in $instances) {
@@ -779,11 +785,20 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
         [void]$removeInstances.Add($instance)
         Write-StageLog ("Removal candidate: " + $identifier)
     }
-
-    $removalConfirmed = $false
-    if ($instances.Count -gt 0 -and -not $sr) {
+    foreach ($installerFile in $installerFiles) {
+        $installerPath = Get-PropertyValue $installerFile 'Path'
         Write-Host ""
-        Write-Host ($instances.Count.ToString() + " ScreenConnect instance(s) detected. The review is a single typed")
+        Write-Host ("ScreenConnect installer file: " + $installerPath)
+        $matchedBy = Get-PropertyValue $installerFile 'MatchedBy'
+        if ($matchedBy) { Write-Host ("  Found by: " + $matchedBy) }
+        Write-StageLog ("Removal candidate (installer file): " + $installerPath)
+    }
+
+    $candidateCount = $instances.Count + $installerFiles.Count
+    $removalConfirmed = $false
+    if ($candidateCount -gt 0 -and -not $sr) {
+        Write-Host ""
+        Write-Host ($instances.Count.ToString() + " ScreenConnect instance(s) and " + $installerFiles.Count + " installer file(s) detected. The review is a single typed")
         Write-Host "confirmation for ALL of them - one prompt, remove once."
         if ($ExecuteRemoval) {
             $removalConfirmed = $true
@@ -802,12 +817,12 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
                 Write-StageLog "Removal confirmed."
             } else { Write-StageLog "Removal declined; Stage 4 will remain a dry-run." 'Warn' }
         }
-    } elseif ($instances.Count -gt 0 -and $sr) {
-        Write-StageLog ("-sr set: " + $instances.Count + " removal candidate(s) recorded but removal is disabled.") 'Warn'
+    } elseif ($candidateCount -gt 0 -and $sr) {
+        Write-StageLog ("-sr set: " + $candidateCount + " removal candidate(s) recorded but removal is disabled.") 'Warn'
     }
 
     $decision = 'KEEP_ALL'
-    if ($instances.Count -gt 0 -and $removeInstances.Count -eq $instances.Count) { $decision = 'ALL_REMOVE' }
+    if ($candidateCount -gt 0 -and $removeInstances.Count -eq $instances.Count) { $decision = 'ALL_REMOVE' }
     elseif ($removeInstances.Count -gt 0) { $decision = 'PARTIAL_REMOVE' }
     $sourceFindingsHash = (Get-FileHash -LiteralPath $findingsJson -Algorithm SHA256 -ErrorAction Stop).Hash
     $sourceRunId = Split-Path -Leaf (Split-Path -Parent $findingsJson)
@@ -821,10 +836,12 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
         SourceFindingsSha256 = $sourceFindingsHash
         RemovalConfirmed = $removalConfirmed
         ScreenConnectInstances = $removeInstances.ToArray()
+        ScreenConnectInstallerFiles = @($installerFiles)
     }
     $plan | ConvertTo-Json -Depth 12 | Set-Content -Path $planJson -Encoding UTF8 -NoNewline
-    Write-StageLog ("Review plan written: " + $planJson + " (" + $removeInstances.Count + " removal candidate(s))")
-    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removeInstances.Count }
+    $removalCount = $removeInstances.Count + $installerFiles.Count
+    Write-StageLog ("Review plan written: " + $planJson + " (" + $removalCount + " removal candidate(s))")
+    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removalCount }
 }
 
 # -----------------------------------------------------------------------------
@@ -1639,7 +1656,7 @@ Add-Content -Path $MasterLogPath -Value ("WorkDir: " + $WorkDir) -Encoding UTF8
 # Final summary to console
 Write-Host ""
 Write-Host "======================================================================" -ForegroundColor Green
-Write-Host "  SCREENCONNECT CLEANUP PIPELINE COMPLETE" -ForegroundColor Green
+Write-Host "  SC-VIRUSCLEANER PIPELINE COMPLETE" -ForegroundColor Green
 Write-Host "======================================================================" -ForegroundColor Green
 Write-Host ("Working directory: " + $WorkDir)
 Write-Host ("Master log:       " + $MasterLogPath)

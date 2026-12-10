@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Name="Win" Title="ScreenConnect Cleanup" Width="1120" Height="760" MinWidth="920" MinHeight="640"
+        x:Name="Win" Title="SC-VirusCleaner" Width="1120" Height="760" MinWidth="920" MinHeight="640"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         Background="{DynamicResource Brush.Background}" Foreground="{DynamicResource Brush.Foreground}">
@@ -21,7 +21,8 @@
     <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#E8ECF1"/>
     <SolidColorBrush x:Key="Brush.Foreground" Color="#17202A"/>
     <SolidColorBrush x:Key="Brush.Muted" Color="#566271"/>
-    <SolidColorBrush x:Key="Brush.Subtle" Color="#8A95A1"/>
+    <!-- Subtle is still text (STEPS, footer, credit): at least 4.5:1 on Background and Surface. -->
+    <SolidColorBrush x:Key="Brush.Subtle" Color="#65707D"/>
     <SolidColorBrush x:Key="Brush.Border" Color="#DCE2E9"/>
     <SolidColorBrush x:Key="Brush.BorderStrong" Color="#C2CBD5"/>
     <SolidColorBrush x:Key="Brush.Primary" Color="#2457C5"/>
@@ -55,7 +56,7 @@
       <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#202935"/>
       <SolidColorBrush x:Key="Brush.Foreground" Color="#E5EAF0"/>
       <SolidColorBrush x:Key="Brush.Muted" Color="#A2ADB9"/>
-      <SolidColorBrush x:Key="Brush.Subtle" Color="#6B7682"/>
+      <SolidColorBrush x:Key="Brush.Subtle" Color="#8792A0"/>
       <SolidColorBrush x:Key="Brush.Border" Color="#29323D"/>
       <SolidColorBrush x:Key="Brush.BorderStrong" Color="#3A4451"/>
       <SolidColorBrush x:Key="Brush.Primary" Color="#5D8EEF"/>
@@ -229,6 +230,46 @@
       </Setter>
     </Style>
 
+    <!-- Tick boxes in the token colours (the Windows default stays a white box in dark mode). Dialogs
+         get this style with the copy of the window's resources. -->
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Foreground}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <DockPanel Name="Root" Background="Transparent">
+              <Grid DockPanel.Dock="Left" Width="16" Height="16" Margin="0,1,9,0" VerticalAlignment="Top">
+                <Border Name="Box" CornerRadius="3" BorderThickness="1.5" BorderBrush="{DynamicResource Brush.Subtle}" Background="{DynamicResource Brush.Surface}"/>
+                <Path Name="Mark" Data="M 3.5,8 L 6.5,11 L 12.5,5" Stroke="{DynamicResource Brush.PrimaryForeground}" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+              </Grid>
+              <ContentPresenter VerticalAlignment="Top" RecognizesAccessKey="True"/>
+            </DockPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Primary}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Brush.Primary}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Primary}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Ring}"/>
+                <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+                <Setter Property="Cursor" Value="Arrow"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="ProgressBar">
       <Setter Property="Height" Value="4"/>
       <Setter Property="BorderThickness" Value="0"/>
@@ -307,24 +348,59 @@
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
+    <StackPanel Grid.Row="0">
+    <!-- power warning (script-gui kit 2026-12-06.1): shown for as long as Windows says the mains is
+         disconnected. A removal or scan that loses power stops halfway. -->
+    <Border x:Name="PowerWarning" Background="{DynamicResource Brush.DangerSolid}" CornerRadius="{StaticResource Radius.Card}"
+            Padding="18,12" Margin="0,0,0,12" Visibility="Collapsed">
+      <StackPanel>
+        <TextBlock x:Name="PowerWarningTitle" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource Brush.DangerForeground}"
+                   TextWrapping="Wrap" Text="THIS COMPUTER IS NOT CONNECTED TO POWER"/>
+        <TextBlock x:Name="PowerWarningDetail" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Brush.DangerForeground}"
+                   TextWrapping="Wrap" Margin="0,4,0,0" Text=""/>
+      </StackPanel>
+    </Border>
+
     <!-- header -->
-    <Border x:Name="HeaderCard" Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
+    <Border x:Name="HeaderCard" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="18,12">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Grid.Column="0">
-          <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="ScreenConnect Cleanup"/>
+          <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="SC-VirusCleaner"/>
           <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
           <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="Run folder: none yet" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <!-- Companion tool: Remote Access Tool Blocker keeps the remote-access tools this cleanup removes
+             from running again. The button opens its page in the technician's normal browser. -->
+        <Border x:Name="RatBlockerPanel" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,16,0" Padding="12,7,10,7"
+                Background="{DynamicResource Brush.InfoBg}" BorderBrush="{DynamicResource Brush.InfoBorder}" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock x:Name="RatBlockerTitle" FontWeight="SemiBold" Foreground="{DynamicResource Brush.InfoFg}" Text="Keep remote-access tools off this PC"/>
+              <TextBlock x:Name="RatBlockerText" Style="{StaticResource Text.Muted}" FontSize="12" MaxWidth="290" Margin="0,1,0,0"
+                         Text="Use with Remote Access Tool Blocker: after the cleanup it stops ScreenConnect, AnyDesk, TeamViewer and about 50 other remote-access tools from running."/>
+            </StackPanel>
+            <Button x:Name="BtnRatBlocker" Grid.Column="1" Style="{StaticResource Button.Secondary}" Margin="0" VerticalAlignment="Center"
+                    Tag="https://github.com/pupontech/remote-access-tool-blocker" Content="Get the blocker &#x2197;"
+                    ToolTip="Opens github.com/pupontech/remote-access-tool-blocker in your browser. It blocks remote-access tools with Windows App Control rules. If the customer relies on one of them (for example their own ScreenConnect), check before you apply it."
+                    ToolTipService.ShowDuration="20000"/>
+          </Grid>
+        </Border>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="BtnOpenRitRoot" Style="{StaticResource Button.Secondary}" Margin="0" Content="Open RIT-SCC folder" IsEnabled="False"
                   ToolTip="Every run's folder lives here (C:\RIT-SCC)" ToolTipService.ShowOnDisabled="True" ToolTipService.ShowDuration="20000"/>
         </StackPanel>
       </Grid>
     </Border>
+    </StackPanel>
 
     <!-- middle: stepper | panel -->
     <Grid Grid.Row="1">
@@ -344,8 +420,11 @@
       </Border>
 
       <Grid Grid.Column="2">
-        <!-- start panel: the offline / online toggle -->
-        <ScrollViewer x:Name="StartPanel" VerticalScrollBarVisibility="Auto">
+        <!-- start panel: the offline / online toggle. Start stays pinned below the list, so it never
+             scrolls out of sight on a small or heavily scaled screen (script-gui kit 2026-12-06.1). -->
+        <DockPanel x:Name="StartPanel">
+          <Button x:Name="BtnStart" DockPanel.Dock="Bottom" Style="{StaticResource Button.Primary}" Margin="2,8,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="2,2,6,2">
             <TextBlock Style="{StaticResource Text.Heading}" FontSize="18" Text="Which part do you want to run?"/>
             <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,14"
@@ -371,7 +450,7 @@
             <StackPanel x:Name="SharePanel" Margin="48,-4,0,12" Visibility="Collapsed">
               <CheckBox x:Name="CbShare" IsChecked="True" Foreground="{DynamicResource Brush.Foreground}"
                         Content="Share the sanitized report (read-only link, deleted after one week)"/>
-              <TextBlock Style="{StaticResource Text.Muted}" FontSize="12" Margin="22,4,0,0" TextWrapping="Wrap"
+              <TextBlock Style="{StaticResource Text.Muted}" FontSize="12" Margin="25,4,0,0" TextWrapping="Wrap"
                          Text="Nothing personal is sent: no computer name (an anonymous PC ID is used), no user or account names, no network address of this PC, no passwords, keys, documents or raw settings, and user folder names are hidden. Sent: the ScreenConnect relay hosts, instance IDs, file names and hashes, and install dates. This is not a report to ConnectWise; it gives you one link with what ConnectWise needs. Untick to keep everything on this PC."/>
             </StackPanel>
             <RadioButton x:Name="RbDetect" GroupName="Mode" Style="{StaticResource ModeCard}">
@@ -389,15 +468,14 @@
               </StackPanel>
             </RadioButton>
 
-            <Button x:Name="BtnStart" Style="{StaticResource Button.Primary}" Margin="0,6,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
-            <TextBlock x:Name="PriorRunsText" Style="{StaticResource Text.Muted}" FontSize="12" Margin="0,16,0,0" Text=""/>
+            <TextBlock x:Name="PriorRunsText" Style="{StaticResource Text.Muted}" FontSize="12" Margin="0,10,0,0" Text=""/>
           </StackPanel>
-        </ScrollViewer>
+          </ScrollViewer>
+        </DockPanel>
 
         <!-- run panel -->
         <Grid x:Name="RunPanel" Visibility="Collapsed">
           <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -430,21 +508,25 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <Border x:Name="Banner" Grid.Row="1" Margin="0,10,0,0" Padding="14,10" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
-                  BorderBrush="{DynamicResource Brush.Border}" Background="{DynamicResource Brush.SurfaceSunken}" Visibility="Collapsed">
-            <TextBlock x:Name="BannerText" TextWrapping="Wrap" Text=""/>
-          </Border>
-          <Border x:Name="ReviewBar" Grid.Row="2" Margin="0,10,0,0" Style="{StaticResource Card}" Padding="14,10"
+          <Border x:Name="ReviewBar" Grid.Row="1" Margin="0,10,0,0" Style="{StaticResource Card}" Padding="14,10"
                   BorderBrush="{DynamicResource Brush.Primary}" Background="{DynamicResource Brush.PrimarySoft}" Visibility="Collapsed">
             <DockPanel>
               <Button x:Name="BtnReviewContinue" DockPanel.Dock="Right" Style="{StaticResource Button.Primary}" Content="Continue" Margin="12,0,0,0"/>
               <TextBlock x:Name="ReviewSummary" TextWrapping="Wrap" VerticalAlignment="Center" FontWeight="SemiBold" Text=""/>
             </DockPanel>
           </Border>
-          <ScrollViewer Grid.Row="3" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="CardsHost" Margin="0,0,6,0"/>
+          <!-- The banner scrolls with the findings and results, so on a short screen (or under the power
+               warning) the status card, the review bar and the buttons below keep their room. -->
+          <ScrollViewer Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,6,0">
+              <Border x:Name="Banner" Margin="0,0,0,10" Padding="14,10" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
+                      BorderBrush="{DynamicResource Brush.Border}" Background="{DynamicResource Brush.SurfaceSunken}" Visibility="Collapsed">
+                <TextBlock x:Name="BannerText" TextWrapping="Wrap" Text=""/>
+              </Border>
+              <StackPanel x:Name="CardsHost"/>
+            </StackPanel>
           </ScrollViewer>
-          <WrapPanel Grid.Row="4" Margin="0,10,0,0">
+          <WrapPanel Grid.Row="3" Margin="0,10,0,0">
             <Button x:Name="BtnOpenReport" Style="{StaticResource Button.Secondary}" Content="Open report" IsEnabled="False"/>
             <Button x:Name="BtnOpenRun" Style="{StaticResource Button.Secondary}" Content="Open run folder" IsEnabled="False"/>
             <Button x:Name="BtnRestart" Style="{StaticResource Button.Secondary}" Content="Restart this PC..." Visibility="Collapsed"/>

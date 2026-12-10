@@ -1,15 +1,16 @@
 # Submit-ConnectWiseReport.ps1 - create a sanitized local report package and
-# share it to MicroBin.
+# share it to MicroBin when at least one ScreenConnect instance is found.
 # PowerShell 5.1 compatible. Raw evidence and credential-bearing fields are not
 # included in the package. The local connectwise-report.zip stays in the run
 # root as an archive; the ONLY share path is a MicroBin paste of the sanitized
 # report JSON (server base URL from -MicroBinUrl, falling back to the first
 # nonblank line of microbin-url.txt beside this script). MicroBin is never a
-# ConnectWise submission. A failed share fails loudly but keeps the local
-# package; -NoUpload disables the share. After a successful MicroBin share the
-# paste URL is shown at the top of the generated HTML report with HTML
-# escaping; a failed upload never touches the report, and a report path that is
-# missing or malformed fails loudly.
+# ConnectWise submission. When no ScreenConnect instance is found, the local
+# package is still built and the MicroBin upload is skipped cleanly. A failed
+# share fails loudly but keeps the local package; -NoUpload disables the share.
+# After a successful MicroBin share the paste URL is shown at the top of the
+# generated HTML report with HTML escaping; a failed upload never touches the
+# report, and a report path that is missing or malformed fails loudly.
 #
 # The report carries incident context (Authorization and Delivery) from explicit
 # uploader parameters or existing findings, and, per
@@ -83,6 +84,7 @@ function Get-Field {
 function Get-ArrayValue {
     param([object]$Value)
     if ($null -eq $Value) { return @() }
+    if ($Value -is [System.Management.Automation.PSCustomObject] -and @($Value.PSObject.Properties).Count -eq 0) { return @() }
     if ($Value -is [System.Array]) { return $Value }
     return @($Value)
 }
@@ -529,7 +531,7 @@ function New-DeterministicPackage {
 # configured dropbox always expires the report.
 $script:MicroBinExpiration = '1week'
 $script:MicroBinBodyCap = 16384
-$script:MicroBinBoundaryPrefix = '--------------------------ScreenConnectCleanup'
+$script:MicroBinBoundaryPrefix = '--------------------------SCVirusCleaner'
 
 function Get-ConfiguredMicroBinUrl {
     # Fallback server base URL for the report share: when -MicroBinUrl is not
@@ -787,7 +789,7 @@ function Add-ReportPasteLink {
     $newline = "`r`n"
     if ($html.IndexOf("`r`n") -lt 0) { $newline = "`n" }
     $linkBlock = $newline +
-        '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->' + $newline +
+        '<!-- SC-VirusCleaner: sanitized MicroBin paste of this report (added after a successful upload). -->' + $newline +
         '<p id="scc-microbin-paste" style="margin:1em 0;padding:1em;border:2px solid #2563eb;background:#eff6ff;color:#111827;overflow-wrap:anywhere;">Sanitized paste (MicroBin): <a href="' + $escapedUrl + '">' + $escapedUrl + '</a></p>'
     $bodyIndex = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
     if ($bodyIndex -lt 0) {
@@ -799,8 +801,10 @@ function Add-ReportPasteLink {
     }
     # Replace only our own annotation paragraph, including the older footer
     # form. Do not remove arbitrary links or any of the investigation content.
-    $annotationComment = '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->'
-    $annotationPattern = '(?:\r?\n)?' + [regex]::Escape($annotationComment) + '\s*<p\b[^>]*>Sanitized paste \(MicroBin\): <a href="[^"]*">[^<]*</a></p>(?:\r?\n)?'
+    # Reports annotated before the rename carry the old 'ScreenConnect Cleanup' marker; replace either.
+    $annotationComment = '<!-- SC-VirusCleaner: sanitized MicroBin paste of this report (added after a successful upload). -->'
+    $legacyAnnotationComment = '<!-- ScreenConnect Cleanup: sanitized MicroBin paste of this report (added after a successful upload). -->'
+    $annotationPattern = '(?:\r?\n)?(?:' + [regex]::Escape($annotationComment) + '|' + [regex]::Escape($legacyAnnotationComment) + ')\s*<p\b[^>]*>Sanitized paste \(MicroBin\): <a href="[^"]*">[^<]*</a></p>(?:\r?\n)?'
     $html = [regex]::Replace($html, $annotationPattern, '')
     $bodyOpen = [regex]::Match($html, '(?i)<body\b[^>]*>')
     $html = $html.Insert($bodyOpen.Index + $bodyOpen.Length, $linkBlock + $newline)
@@ -899,6 +903,8 @@ try {
 
     if ($NoUpload) {
         Write-Host 'MICROBIN UPLOAD: disabled by operator'
+    } elseif (@($report.ScreenConnect.Instances).Count -eq 0) {
+        Write-Host 'MICROBIN UPLOAD: skipped; no ScreenConnect instance was found'
     } else {
         # MicroBin is the only report share path. The server base URL comes
         # from -MicroBinUrl or microbin-url.txt beside this script; with no

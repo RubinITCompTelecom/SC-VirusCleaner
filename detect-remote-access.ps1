@@ -1,5 +1,5 @@
 <#
-  detect-remote-access.ps1  -  ScreenConnect cleanup detector (v1.7.37)
+  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.37)
 
   Read-only. Detects remote-access agents on this machine, with a deep module
   for ScreenConnect / ConnectWise Control that tries to extract the INSTANCE
@@ -453,6 +453,204 @@ function Get-FileFacts {
     return $f
 }
 
+# --- BEGIN SHARED BLOCK: ScreenConnect installer files ------------------------
+# Kept byte-identical in detect-remote-access.ps1 and remove-screenconnect.ps1
+# (tests\test_installer_file_quarantine.ps1 checks it). Detection lists the
+# installer files, the plan carries them, and removal re-checks each one with
+# this same code before it is moved to quarantine.
+function Get-ScInstallerScanRoots {
+    <#
+        The standard folders of every user profile on this PC, plus Public,
+        where a downloaded or e-mailed ScreenConnect installer is left behind:
+        Downloads, Desktop, Documents and the user's Temp folder. Paths come
+        from each profile's own folder (ProfileList), never from the account
+        running the tool, which is the elevating technician. A Desktop,
+        Documents or Downloads folder moved elsewhere on a local drive (for
+        example into OneDrive) is added when that user's registry hive is
+        loaded. Returns { Path; Owner; Folder } for existing, non-reparse
+        directories only.
+    #>
+    param(
+        [string]$ProfileListPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList',
+        [string]$HiveRootPrefix = 'Registry::HKEY_USERS',
+        [string]$PublicPath = $env:PUBLIC
+    )
+    $candidates = New-Object System.Collections.ArrayList
+    if (Test-Path -LiteralPath $ProfileListPath) {
+        foreach ($key in @(Get-ChildItem -LiteralPath $ProfileListPath -ErrorAction SilentlyContinue)) {
+            $sid = [string]$key.PSChildName
+            if ($sid -notmatch '^S-1-(5-21|12-1)-') { continue }
+            $folder = $null
+            try {
+                $image = [string](Get-ItemProperty -LiteralPath $key.PSPath -Name ProfileImagePath -ErrorAction Stop).ProfileImagePath
+                $folder = [Environment]::ExpandEnvironmentVariables($image)
+            } catch { continue }
+            if (-not $folder) { continue }
+            $owner = Split-Path -Path $folder -Leaf
+            foreach ($sub in @('Downloads', 'Desktop', 'Documents', 'AppData\Local\Temp')) {
+                [void]$candidates.Add([PSCustomObject]@{ Path = (Join-Path $folder $sub); Owner = $owner; Folder = (Split-Path -Path $sub -Leaf) })
+            }
+            $shellKey = $null
+            try {
+                $shellKey = Get-Item -LiteralPath ($HiveRootPrefix + '\' + $sid + '\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') -ErrorAction Stop
+                foreach ($pair in @(@('Desktop', 'Desktop'), @('Personal', 'Documents'), @('{374DE290-123F-4565-9164-39C4925E467B}', 'Downloads'))) {
+                    # Read the raw value and expand USERPROFILE for this user,
+                    # not with the technician's environment.
+                    $raw = [string]$shellKey.GetValue($pair[0], $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    if (-not $raw) { continue }
+                    $raw = $raw -ireplace '%USERPROFILE%', ($folder -replace '\$', '$$$$')
+                    $expanded = [Environment]::ExpandEnvironmentVariables($raw)
+                    # Local drives only: a folder redirected to a network share
+                    # is not walked or moved from here.
+                    if ($expanded -match '^[A-Za-z]:\\') {
+                        [void]$candidates.Add([PSCustomObject]@{ Path = $expanded; Owner = $owner; Folder = $pair[1] })
+                    }
+                }
+            } catch { } finally { if ($null -ne $shellKey) { $shellKey.Close() } }
+        }
+    }
+    if (-not $PublicPath) { $PublicPath = Join-Path ([string]$env:SystemDrive + '\') 'Users\Public' }
+    foreach ($sub in @('Downloads', 'Desktop', 'Documents')) {
+        [void]$candidates.Add([PSCustomObject]@{ Path = (Join-Path $PublicPath $sub); Owner = 'Public'; Folder = $sub })
+    }
+    $seen = @{}
+    $roots = New-Object System.Collections.ArrayList
+    foreach ($c in $candidates) {
+        $full = $null
+        try { $full = [System.IO.Path]::GetFullPath([string]$c.Path).TrimEnd([char[]]@([char]92, [char]47)) } catch { continue }
+        if (-not $full -or $seen.ContainsKey($full.ToLowerInvariant())) { continue }
+        $seen[$full.ToLowerInvariant()] = $true
+        $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+        if (-not $item -or -not $item.PSIsContainer) { continue }
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+        [void]$roots.Add([PSCustomObject]@{ Path = $full; Owner = $c.Owner; Folder = $c.Folder })
+    }
+    return $roots.ToArray()
+}
+
+function Get-ScInstallerProductName {
+    # The product name the file states about itself: version info for an .exe,
+    # the ProductName property for an .msi. Empty when it cannot be read.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if ($Path -match '(?i)\.msi$') {
+        $installer = $null; $db = $null; $view = $null; $record = $null
+        try {
+            $installer = New-Object -ComObject WindowsInstaller.Installer
+            # Mode 0 = read-only.
+            $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
+            $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductName'''))
+            [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { return '' }
+            return [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
+        } catch {
+            return ''
+        } finally {
+            # Release every handle so the file can be moved afterwards.
+            if ($null -ne $view) { try { [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) } catch { } }
+            foreach ($com in @($record, $view, $db, $installer)) {
+                if ($null -ne $com) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($com) } catch { } }
+            }
+            [System.GC]::Collect()
+            [System.GC]::WaitForPendingFinalizers()
+        }
+    }
+    try {
+        $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+        return ((@($info.ProductName, $info.FileDescription, $info.OriginalFilename, $info.InternalName) | Where-Object { $_ }) -join ' | ')
+    } catch { return '' }
+}
+
+function Test-ScInstallerFile {
+    <#
+        Is this .exe or .msi a ScreenConnect installer or client? Yes when
+          (1) its file name says ScreenConnect (or ConnectWise Control),
+              whatever its signature: an intruder's copy can be unsigned,
+              altered or signed with the revoked ConnectWise certificate; or
+          (2) it is signed by ConnectWise/ScreenConnect AND its own product
+              data says ScreenConnect. That catches a renamed copy
+              (invoice.exe) and leaves other ConnectWise products (Automate,
+              RMM agents) alone.
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $result = [ordered]@{ IsInstaller = $false; MatchedBy = ''; SignatureStatus = ''; SignerSubject = ''; ProductName = '' }
+    $leaf = [System.IO.Path]::GetFileName($Path)
+    if ($leaf -notmatch '(?i)\.(exe|msi)$') { return [PSCustomObject]$result }
+    $nameSaysSc = ($leaf -match '(?i)screen\s*connect|connectwise[ ._-]*control')
+    $result.ProductName = [string](Get-ScInstallerProductName -Path $Path)
+    # Reading a signature hashes the whole file and is slow (a Downloads
+    # folder full of installers took minutes), so it is read only for a file
+    # whose name or product data already says ScreenConnect.
+    if (-not $nameSaysSc -and $result.ProductName -notmatch '(?i)ScreenConnect') { return [PSCustomObject]$result }
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        $result.SignatureStatus = [string]$sig.Status
+        if ($sig.SignerCertificate) { $result.SignerSubject = [string]$sig.SignerCertificate.Subject }
+    } catch {
+        $result.SignatureStatus = 'Unreadable'
+    }
+    if ($nameSaysSc) {
+        $result.IsInstaller = $true
+        $result.MatchedBy = 'file name'
+    } elseif (($result.SignerSubject -match '(?i)ConnectWise|ScreenConnect') -and ($result.ProductName -match '(?i)ScreenConnect')) {
+        $result.IsInstaller = $true
+        $result.MatchedBy = 'ConnectWise signature and ScreenConnect product name (renamed file)'
+    }
+    return [PSCustomObject]$result
+}
+
+function Find-ScInstallerFiles {
+    <#
+        Walks each scan root (the folder itself and two levels of subfolders,
+        never through a junction or symbolic link) for .exe and .msi files up
+        to 200 MB and returns the ones Test-ScInstallerFile identifies, with
+        the SHA256 the removal re-checks before it moves anything.
+    #>
+    param([object[]]$Roots, [int]$MaxDepth = 2, [long]$MaxBytes = 200MB)
+    $found = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($root in @($Roots)) {
+        if ($null -eq $root -or -not $root.Path) { continue }
+        $queue = New-Object System.Collections.Queue
+        $queue.Enqueue([PSCustomObject]@{ Dir = [string]$root.Path; Depth = 0 })
+        while ($queue.Count -gt 0) {
+            $next = $queue.Dequeue()
+            $children = @()
+            try { $children = @(Get-ChildItem -LiteralPath $next.Dir -Force -ErrorAction Stop) } catch { continue }
+            foreach ($child in $children) {
+                if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if ($child.PSIsContainer) {
+                    if ($next.Depth -lt $MaxDepth) { $queue.Enqueue([PSCustomObject]@{ Dir = $child.FullName; Depth = ($next.Depth + 1) }) }
+                    continue
+                }
+                if ($child.Name -notmatch '(?i)\.(exe|msi)$') { continue }
+                if ($child.Length -le 0 -or $child.Length -gt $MaxBytes) { continue }
+                $key = $child.FullName.ToLowerInvariant()
+                if ($seen.ContainsKey($key)) { continue }
+                $seen[$key] = $true
+                $match = Test-ScInstallerFile -Path $child.FullName
+                if (-not $match.IsInstaller) { continue }
+                $sha = $null
+                try { $sha = (Get-FileHash -LiteralPath $child.FullName -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+                [void]$found.Add([PSCustomObject]@{
+                    Path            = $child.FullName
+                    Owner           = $root.Owner
+                    Folder          = $root.Folder
+                    SizeBytes       = $child.Length
+                    ModifiedUtc     = $child.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                    Sha256          = $sha
+                    MatchedBy       = $match.MatchedBy
+                    SignatureStatus = $match.SignatureStatus
+                    SignerSubject   = $match.SignerSubject
+                    ProductName     = $match.ProductName
+                })
+            }
+        }
+    }
+    return $found.ToArray()
+}
+# --- END SHARED BLOCK: ScreenConnect installer files --------------------------
+
 # ---------------------------------------------------------------------------
 # System inventory (collected once, reused by every target)
 # ---------------------------------------------------------------------------
@@ -851,11 +1049,26 @@ function Invoke-ScreenConnectModule {
         })
     }
 
+    # --- 9. Installer files left in user folders --------------------------
+    # A downloaded or e-mailed ScreenConnect installer in someone's Downloads,
+    # Desktop, Documents or Temp folder can put the client straight back.
+    # Removal quarantines these together with the installed instances.
+    Write-Log "  Scanning user folders for ScreenConnect installer files..."
+    $installerFiles = @()
+    try {
+        $scanRoots = @(Get-ScInstallerScanRoots)
+        Write-Log ("    folders checked: {0}" -f $scanRoots.Count)
+        $installerFiles = @(Find-ScInstallerFiles -Roots $scanRoots)
+    } catch {
+        Write-Log "  ! Installer-file scan failed: $($_.Exception.Message)" "Yellow"
+    }
+
     return [PSCustomObject]@{
-        Instances     = @($instances.Keys | ForEach-Object { $instances[$_] })
-        ParseIssues   = $parseIssues.ToArray()
-        Historical    = $historical.ToArray()
-        RawFilesSaved = $rawCopied.ToArray()
+        Instances      = @($instances.Keys | ForEach-Object { $instances[$_] })
+        InstallerFiles = $installerFiles
+        ParseIssues    = $parseIssues.ToArray()
+        Historical     = $historical.ToArray()
+        RawFilesSaved  = $rawCopied.ToArray()
     }
 }
 
@@ -1137,6 +1350,23 @@ try {
             }
         }
 
+        Write-Section "ScreenConnect installer files in user folders"
+        if (@($scResult.InstallerFiles).Count -eq 0) {
+            Write-Host "  None found." -ForegroundColor Green
+            [void]$script:LogLines.Add("  None found.")
+        }
+        foreach ($f in @($scResult.InstallerFiles)) {
+            $line = "  {0}" -f $f.Path
+            Write-Host $line -ForegroundColor Yellow
+            [void]$script:LogLines.Add($line)
+            $line = "    {0,-16} {1} ({2}); {3} bytes; modified {4} UTC" -f "Found by:", $f.MatchedBy, $f.Owner, $f.SizeBytes, $f.ModifiedUtc
+            Write-Host $line -ForegroundColor Gray
+            [void]$script:LogLines.Add($line)
+            $line = "    {0,-16} {1}{2}" -f "Signature:", $f.SignatureStatus, $(if ($f.SignerSubject) { " (" + $f.SignerSubject + ")" } else { "" })
+            Write-Host $line -ForegroundColor Gray
+            [void]$script:LogLines.Add($line)
+        }
+
         if (@($scResult.ParseIssues).Count -gt 0) {
             Write-Section "PARSE PROBLEMS - send these back so the parser can be fixed"
             foreach ($p in $scResult.ParseIssues) {
@@ -1194,11 +1424,13 @@ try {
 
     Write-Section "Done"
     $scCount = 0
-    if ($scResult) { $scCount = @($scResult.Instances).Count }
+    $scInstallerCount = 0
+    if ($scResult) { $scCount = @($scResult.Instances).Count; $scInstallerCount = @($scResult.InstallerFiles).Count }
     $otherCount = 0
     foreach ($g in $genericResult) { $otherCount += @($g.Hits).Count }
 
     Write-Host ("  ScreenConnect instances : {0}" -f $scCount) -ForegroundColor $(if ($scCount -gt 0) { "Yellow" } else { "Green" })
+    Write-Host ("  Installer files         : {0}" -f $scInstallerCount) -ForegroundColor $(if ($scInstallerCount -gt 0) { "Yellow" } else { "Green" })
     Write-Host ("  Other target artifacts  : {0}" -f $otherCount) -ForegroundColor $(if ($otherCount -gt 0) { "Yellow" } else { "Green" })
     if ($scResult -and @($scResult.ParseIssues).Count -gt 0) {
         Write-Host ("  PARSE PROBLEMS          : {0}  <-- needs attention" -f @($scResult.ParseIssues).Count) -ForegroundColor Red

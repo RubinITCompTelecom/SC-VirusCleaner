@@ -264,7 +264,7 @@ One window, about 1100 x 700, resizable, usable at 1366 x 768. English only.
 
 ```text
 +----------------------------------------------------------------------------+
-| ScreenConnect Cleanup  v<VERSION>     PC: <name>     Mode: Offline half    |
+| SC-VirusCleaner  v<VERSION>     PC: <name>     Mode: Offline half    |
 | Run: C:\RIT-SCC\<PC>-<id>   [Open folder]                                  |
 +----------------+-----------------------------------------------------------+
 | 1 Tools     ok |                                                           |
@@ -461,6 +461,10 @@ before phase 3 is built.** None of them affects phases 0 to 2.
    Adopted: the dialog needs the word `REMOVE` typed (as persistence cleanup
    already does), and the GUI then sends `y`. A plain button is easier to
    click by accident than `y` is to type.
+   **Overruled by the owner on 2026-12-08 (1.8.13-beta.7):** the ScreenConnect
+   removal confirmation is one click on a red Remove button, no typed word.
+   Do not remove and the window X still send `n`. Persistence cleanup keeps
+   the typed `REMOVE`.
 2. **Keep / Remove on every card?** Adopted: yes, default Remove, so the two
    SELECT launchers become one screen and remove-all stays the default. The
    alternative is a "Select mode" tick box on the Start screen that mirrors
@@ -637,6 +641,20 @@ Deliberately not changed, with the reason:
 - **Footer**: "Brought to you by Rubinit.net in conjunction with pupontech.com", links to
   https://rubinit.net and https://pupontech.com. Opened only when clicked (handed to Explorer, so the
   default browser opens it); nothing opens on its own.
+- **From the script-gui kit, revision 2026-12-06.1** (the kit in the rinv-ai repo was cut from this
+  window; these parts were ported back):
+  - **Not-on-power warning.** A big red banner above the header ("THIS COMPUTER IS NOT CONNECTED TO
+    POWER", with the battery level) for as long as Windows says the mains is disconnected. Read once
+    every 2 seconds from the window's one timer (`GetSystemPowerStatus`, read-only). It is display only:
+    the consent before the run stays with `tools\Confirm-OnBattery.ps1` in the launcher, and keep-awake
+    stays with `tools\Keep-Awake.ps1`. The banner covers the charger being pulled during a run.
+  - **Start is pinned** below the scrolling list of modes, so it never scrolls out of sight on a
+    short or heavily scaled screen.
+  - **Dialogs fit the screen.** A dialog is never taller than the work area; everything above its
+    buttons scrolls and the buttons stay in sight (the persistence candidate list keeps its own,
+    shorter scroll inside).
+  - Not taken: the help button (this tool has no technician how-to page), the folded "More" section
+    (all four modes are first-class) and the credit-line choice (the footer already shows both links).
 - **Tests.** `Test-GuiWindow.ps1` runs Detect at `-TestSize 910x480` (compact both ways, 212 / 88)
   and `1120x760` (roomy, 268 / 170), checks the DPI mode, the text mode for the scale and the footer
   links. `-TestSize` and `-RenderScale` are test hooks, honoured only in a non-elevated window, like the

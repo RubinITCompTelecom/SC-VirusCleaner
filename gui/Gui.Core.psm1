@@ -1,5 +1,5 @@
 <#
-  Gui.Core.psm1 - the logic behind the ScreenConnect Cleanup GUI. NO WPF TYPES HERE.
+  Gui.Core.psm1 - the logic behind the SC-VirusCleaner GUI. NO WPF TYPES HERE.
 
   The GUI is a third front end, not a third engine (docs/14-gui-architecture.md, rule 1).
   Everything in this module either
@@ -764,7 +764,12 @@ function Add-GuiChildText {
     $prefix = ''
     if ($IsError) { $combined = $Child.ErrTail + $Text; $prefix = '[stderr] ' } else { $combined = $Child.Tail + $Text }
     $parts = $combined.Split([char]"`n")
-    for ($i = 0; $i -lt $parts.Length - 1; $i++) { [void]$Child.PendingLines.Add($prefix + $parts[$i]) }
+    if ($IsError) { for ($i = 0; $i -lt $parts.Length - 1; $i++) { [void]$Child.PendingLines.Add($prefix + $parts[$i]) } }
+    else {
+        # Standard output in one call instead of one Add per line; the last part is the unfinished tail.
+        $Child.PendingLines.AddRange($parts)
+        $Child.PendingLines.RemoveAt($Child.PendingLines.Count - 1)
+    }
     if ($IsError) { $Child.ErrTail = $parts[$parts.Length - 1] } else { $Child.Tail = $parts[$parts.Length - 1] }
 }
 
@@ -777,7 +782,8 @@ function Receive-GuiChildStream {
         $n = 0
         if (-not $task.IsFaulted -and -not $task.IsCanceled) { $n = $task.Result }
         if ($n -le 0) { $eof = $true; break }
-        Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList @(, $buf[0..($n - 1)])) -IsError $IsError
+        # (Not $buf[0..($n - 1)]: that boxes every character on its way through the range operator.)
+        Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList $buf, 0, $n) -IsError $IsError
         $task = $reader.ReadAsync($buf, 0, $buf.Length)
     }
     if ($IsError) { $Child.ErrTask = $task; $Child.ErrEof = $eof } else { $Child.OutTask = $task; $Child.OutEof = $eof }
@@ -937,8 +943,8 @@ function Get-GuiShareUrl {
 
 function Get-GuiShareSkipped {
     # Submit-ConnectWiseReport.ps1 prints "MICROBIN UPLOAD: skipped; <reason>" when sharing was asked
-    # for but there is no server to send to (microbin-url.txt empty or missing). Returns the reason,
-    # or '' when no such line is present. "disabled by operator" (-NoUpload) is not a skip.
+    # for but skipped (for example, no ScreenConnect instance was found or microbin-url.txt is empty/missing).
+    # Returns the reason, or '' when no such line is present. "disabled by operator" (-NoUpload) is not a skip.
     param([string[]]$Lines)
     foreach ($l in @($Lines)) {
         $m = [regex]::Match([string]$l, '^\s*MICROBIN UPLOAD:\s*skipped\b;?\s*(.*?)\s*$')
@@ -990,7 +996,7 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
+        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1002,6 +1008,15 @@ function Get-GuiFindingsView {
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
     $view.HistoricalCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Historical')).Count
+    # ScreenConnect installer files in user folders. Number = the file's place in the findings list,
+    # the same 1-based number Invoke-ReviewAndRemove.ps1 prints, so "y skip 2,3" names the right files.
+    $fileItems = @(ConvertTo-GuiItems (Get-GuiProp $sc 'InstallerFiles'))
+    $files = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $fileItems.Count; $i++) {
+        $fp = [string](Get-GuiProp $fileItems[$i] 'Path')
+        [void]$files.Add([pscustomobject]@{ Number = ($i + 1); Path = $(if ($fp) { $fp } else { '(no path recorded)' }) })
+    }
+    $view.InstallerFiles = @($files)
 
     $items = New-Object System.Collections.ArrayList
     $n = 0

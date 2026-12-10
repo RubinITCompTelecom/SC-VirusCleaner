@@ -1,5 +1,5 @@
-# Copy to .github/workflows/mirror.yml in the SOURCE repo pupontech/screenconnect-cleanup (already set to push to
-# RubinITCompTelecom/screenconnect-cleanup; for any other project change the repo name in the `if:` and the remote line).
+# Copy to .github/workflows/mirror.yml in the SOURCE repo pupontech/SC-VirusCleaner (formerly pupontech/screenconnect-cleanup; already set to push to
+# RubinITCompTelecom/SC-VirusCleaner, formerly RubinITCompTelecom/screenconnect-cleanup; for any other project change the repo name in the `if:` and the remote line).
 # Needs the secret MIRROR_SSH_KEY (private deploy key; its public half has write access on the mirror repo).
 # Mirrors EVERY branch and tag (checkout only makes the triggering branch local, so we push the origin/* refs).
 name: Mirror to RubinITCompTelecom
@@ -17,7 +17,8 @@ concurrency:
 jobs:
   mirror:
     # the mirror repo receives this same file; do nothing there
-    if: github.repository == 'pupontech/screenconnect-cleanup'
+    # both names: the source repo was renamed from screenconnect-cleanup to SC-VirusCleaner
+    if: github.repository == 'pupontech/SC-VirusCleaner' || github.repository == 'pupontech/screenconnect-cleanup'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +32,7 @@ jobs:
           echo "$KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan github.com >> ~/.ssh/known_hosts
-          git remote add mirror git@github.com:RubinITCompTelecom/screenconnect-cleanup.git
+          git remote add mirror git@github.com:RubinITCompTelecom/SC-VirusCleaner.git
           for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin | grep -v '^HEAD$'); do
             git push mirror --force "refs/remotes/origin/$b:refs/heads/$b"
           done
