@@ -1175,7 +1175,9 @@ function Complete-Run {
     } elseif ($stageMissing.Count -gt 0) {
         Show-Banner ('Staging incomplete. Missing: ' + ($stageMissing -join ', ') + '. Fix the connection and run Stage tools again before taking this folder to the client PC.') 'warn'
     } elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
-        Show-Banner ('Finished with warnings (' + $warns + ' step(s) marked; first non-zero code ' + (Get-GuiFinalStatus $sess) + '). Review the steps marked with a warning.' + $tail) 'warn'
+        $rc = Get-GuiFinalStatus $sess
+        $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
+        Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.' + $tail) 'warn'
     } elseif ($sess.Mode -eq 'Stage') {
         Show-Banner 'Staging finished. Copy this whole folder to the client PC, then run the Offline half there.' 'ok'
     } else {
