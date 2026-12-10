@@ -785,6 +785,7 @@ function Invoke-ScreenConnectModule {
         if (-not $instances.Contains($Key)) {
             $instances[$Key] = [ordered]@{
                 Key = $Key; Identifier = $null; InstallDir = $null
+                Renamed = $false
                 Sources = New-Object System.Collections.ArrayList
                 ServiceName = $null; ServiceDisplayName = $null; ServiceState = $null
                 ServiceStartMode = $null; ServiceAccount = $null; ServiceImagePath = $null
@@ -806,6 +807,48 @@ function Invoke-ScreenConnectModule {
             }
         }
         return $instances[$Key]
+    }
+
+    function Test-ScLaunchString {
+        # Returns the launch string when $Text carries a real ScreenConnect
+        # client launch string, else $null. Strict on purpose, because it is
+        # used on EVERY service and process, whatever they are called: it
+        # needs a session type (e=Access|Support|Meeting), a relay host (h=)
+        # and a session GUID (s=). The client cannot connect without them,
+        # so renaming the files or the service, or using an old build with
+        # an expired or missing signature, does not remove them.
+        param([string]$Text)
+        if ([string]::IsNullOrEmpty($Text)) { return $null }
+        $blob = Find-ScParamBlob $Text
+        if (-not $blob) { return $null }
+        $pairs = @{}
+        foreach ($pair in ($blob.Trim().TrimStart('?').TrimStart('&') -split '&')) {
+            $idx = $pair.IndexOf('=')
+            if ($idx -lt 1) { continue }
+            $k = $pair.Substring(0, $idx).ToLowerInvariant()
+            $v = $pair.Substring($idx + 1)
+            try { $v = [System.Uri]::UnescapeDataString($v) } catch { }
+            if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $v }
+        }
+        if (-not $pairs.ContainsKey('e') -or $pairs['e'] -notmatch '^(?i)(Access|Support|Meeting)$') { return $null }
+        if (-not $pairs.ContainsKey('h') -or [string]::IsNullOrWhiteSpace($pairs['h'])) { return $null }
+        if (-not $pairs.ContainsKey('s') -or $pairs['s'] -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { return $null }
+        return $blob
+    }
+
+    function Get-LaunchExePath {
+        # The executable part of a service ImagePath or command line.
+        param([string]$Text)
+        if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+        $t = $Text.Trim()
+        if ($t.StartsWith('"')) {
+            $end = $t.IndexOf('"', 1)
+            if ($end -gt 1) { return $t.Substring(1, $end - 1) }
+            return $null
+        }
+        $m = [regex]::Match($t, '(?i)^(.+?\.(exe|com))(\s|$)')
+        if ($m.Success) { return $m.Groups[1].Value }
+        return $null
     }
 
     # --- 1. Services -------------------------------------------------------
@@ -907,6 +950,76 @@ function Invoke-ScreenConnectModule {
             $blob = Find-ScParamBlob $p.CommandLine
             if ($blob) { $slot.ParamBlob = $blob; $slot.ParamBlobSource = "process CommandLine" }
         }
+    }
+
+    # --- 4b. Renamed copies, found by their launch string -----------------
+    # Steps 1-4 go by name (service, folder, process, uninstall entry). An
+    # intruder can rename all of those. The client still has to be started
+    # with its launch string, so every service and process not already
+    # matched above is checked for one. Found this way = Renamed. Removal
+    # does not take a renamed copy automatically (its name gates refuse it);
+    # the report says to remove it by hand.
+    Write-Log "  Checking every service and process for a ScreenConnect launch string..."
+    $knownServiceNames = @{}
+    $knownPids = @{}
+    foreach ($known in @($instances.Values)) {
+        if ($known.ServiceName) { $knownServiceNames[([string]$known.ServiceName).ToLowerInvariant()] = $true }
+        foreach ($kp in @($known.Processes)) { $knownPids[[int]$kp.ProcessId] = $true }
+    }
+    $renamedByDir = @{}
+    foreach ($svc in $Services) {
+        if (-not $svc.Name -or $knownServiceNames.ContainsKey(([string]$svc.Name).ToLowerInvariant())) { continue }
+        $blob = Test-ScLaunchString $svc.PathName
+        if (-not $blob) { continue }
+        $slot = Get-Slot ("renamed:svc:" + $svc.Name)
+        $slot.Renamed = $true
+        if ($slot.Sources -notcontains "launch-string (service)") { [void]$slot.Sources.Add("launch-string (service)") }
+        $slot.ServiceName        = $svc.Name
+        $slot.ServiceDisplayName = $svc.DisplayName
+        $slot.ServiceState       = $svc.State
+        $slot.ServiceStartMode   = $svc.StartMode
+        $slot.ServiceAccount     = $svc.StartName
+        $slot.ServiceImagePath   = $svc.PathName
+        $slot.ParamBlob          = $blob
+        $slot.ParamBlobSource    = "service ImagePath (renamed copy)"
+        $exe = Get-LaunchExePath $svc.PathName
+        if ($exe) {
+            $slot.MainExe = $exe
+            $dir = Split-Path -Parent $exe
+            if ($dir -and -not $renamedByDir.ContainsKey($dir.ToLowerInvariant())) { $renamedByDir[$dir.ToLowerInvariant()] = $slot }
+        }
+        Write-Log ("  ! Renamed ScreenConnect copy: service '{0}' carries a launch string" -f $svc.Name) "Yellow"
+    }
+    foreach ($p in $Processes) {
+        if ($knownPids.ContainsKey([int]$p.ProcessId)) { continue }
+        $blob = Test-ScLaunchString $p.CommandLine
+        if (-not $blob) { continue }
+        $exe = if ($p.ExecutablePath) { [string]$p.ExecutablePath } else { Get-LaunchExePath $p.CommandLine }
+        $dir = if ($exe) { Split-Path -Parent $exe } else { $null }
+        $slot = $null
+        if ($dir -and $renamedByDir.ContainsKey($dir.ToLowerInvariant())) {
+            $slot = $renamedByDir[$dir.ToLowerInvariant()]
+        } else {
+            $procKey = if ($dir) { $dir } else { [string]$p.Name }
+            $slot = Get-Slot ("renamed:proc:" + $procKey)
+            $slot.Renamed = $true
+            if ($exe -and -not $slot.MainExe) { $slot.MainExe = $exe }
+            if ($dir) { $renamedByDir[$dir.ToLowerInvariant()] = $slot }
+            Write-Log ("  ! Renamed ScreenConnect copy: process '{0}' (PID {1}) carries a launch string" -f $p.Name, $p.ProcessId) "Yellow"
+        }
+        if ($slot.Sources -notcontains "launch-string (process)") { [void]$slot.Sources.Add("launch-string (process)") }
+        [void]$slot.Processes.Add([PSCustomObject]@{
+            ProcessId       = $p.ProcessId
+            ParentProcessId = $p.ParentProcessId
+            Name            = $p.Name
+            ExecutablePath  = $p.ExecutablePath
+            CommandLine     = $p.CommandLine
+            StartedUtc      = if ($p.CreationDate) { $p.CreationDate.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss") } else { $null }
+        })
+        if (-not $slot.ParamBlob) { $slot.ParamBlob = $blob; $slot.ParamBlobSource = "process CommandLine (renamed copy)" }
+    }
+    foreach ($renamedSlot in @($instances.Values | Where-Object { $_.Renamed })) {
+        if ($renamedSlot.MainExe -and -not $renamedSlot.File) { $renamedSlot.File = Get-FileFacts $renamedSlot.MainExe }
     }
 
     # --- 5. Config files + raw evidence -----------------------------------
@@ -1301,6 +1414,11 @@ try {
         foreach ($i in $scResult.Instances) {
             Write-Host ""
             Write-Host ("  Instance: {0}" -f $(if ($i.Identifier) { $i.Identifier } else { $i.Key })) -ForegroundColor White
+            if ($i.Renamed) {
+                $line = "    RENAMED COPY: found only by its ScreenConnect launch string (the service/files do not carry the ScreenConnect name). Automatic removal skips it - remove it by hand."
+                Write-Host $line -ForegroundColor Red
+                [void]$script:LogLines.Add($line)
+            }
             $rows = @(
                 @("Install dir",     $i.InstallDir),
                 @("Found via",       ($i.Sources -join ", ")),

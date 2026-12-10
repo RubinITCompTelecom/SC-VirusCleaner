@@ -184,6 +184,10 @@ to the scammer. What differs is the
 **relay server** each instance is configured to call, so the tool reads that from every instance and
 puts it first.
 
+A copy that was renamed (service, folder and file names changed, any signature, expired or none) is
+found by the same launch string, which the client cannot run without. It is marked RENAMED COPY and
+is not removed automatically: remove it by hand.
+
 - **The scanners are for the other malware** that came along. They do not replace the ScreenConnect step.
 - **Removing the agent does not undo the access.** Passwords, browser sessions, mail rules and new
   accounts may be compromised; the report ends with a credential-reset checklist for that reason.
