@@ -75,6 +75,12 @@ try {
     $noSc = Write-Findings 'nosc' $null -Raw -RawText '{"ComputerName":"T"}'
     $v = Get-GuiFindingsView $noSc
     Check ($v.Available -and @($v.Instances).Count -eq 0) 'no ScreenConnect section at all: available, empty'
+    Check ($v.CampaignMatchCount -eq 0) 'no CampaignCheck (older detector): zero campaign matches'
+    $camp = Write-Findings 'camp' $null -Raw -RawText '{"ScreenConnect":{"Instances":[{"Identifier":"a","Warnings":[{"Level":"High","Code":"RogueClientId","Text":"x"},{"Level":"Review","Code":"IpRelay","Text":"y"}]}],"ParseIssues":[]},"CampaignCheck":{"Findings":[{"Level":"High","Kind":"Folder"},{"Level":"Info","Kind":"install"},{"Level":"Review","Kind":"sqlite3"}]},"OtherTargets":[]}'
+    $v = Get-GuiFindingsView $camp
+    Check ($v.CampaignMatchCount -eq 2) 'campaign matches count High findings and High instance warnings only'
+    $campOne = Write-Findings 'campone' $null -Raw -RawText '{"ScreenConnect":{"Instances":[],"ParseIssues":[]},"CampaignCheck":{"Findings":{"Level":"High","Kind":"Folder"}},"OtherTargets":[]}'
+    Check ((Get-GuiFindingsView $campOne).CampaignMatchCount -eq 1) 'a single campaign finding (bare object) counts as one'
 
     $trunc = Write-Findings 'trunc' $null -Raw -RawText '{"ScreenConnect":{"Instances":[{"Identifier":"aaaa'
     $v = Get-GuiFindingsView $trunc

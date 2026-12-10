@@ -159,6 +159,52 @@ $ScKnownKeys = @{
 }
 
 # ---------------------------------------------------------------------------
+# Known campaign indicators (data, not logic).
+#
+# SCKit / RelayTrap, first seen 2026-11-11 17:47 UTC: stolen ScreenConnect
+# panel access pushes a SECOND, rogue ScreenConnect client to every endpoint
+# with Run Command, persists with a TrapWatch task and a RelayTrap folder, and
+# tries to ride a technician's session back to the technician's own PC.
+# Sources: Huntress (r/msp thread 2026-11-11 and blog, updated 2026-11-13),
+# Blackpoint (same thread), Inception Security citing Sophos (2026-11-16).
+#
+# Indicators change. A file named "indicators.json" next to this script (same
+# shape) replaces this list, so a technician can update it without a new
+# release. A match is a hard fact; NO match is not a clean bill of health:
+# the kit has a cleanup stage that deletes its own task, folder and Run key,
+# which is why the event-log checks below exist.
+# ---------------------------------------------------------------------------
+$DefaultIndicatorsJson = @'
+{
+  "name": "SCKit / RelayTrap ScreenConnect campaign",
+  "asOf": "2026-12-10",
+  "rogueClientIds": ["2588ef5c15954b10", "ed630cc2c873b091", "de362a425905bcc4",
+                     "d905b2b1b165d0a9", "4b8f4089ddaac6a9", "df1f7ef0cfacd0d8"],
+  "customPropertyPrefixes": ["Exploited"],
+  "relayHosts": ["newnewnew.gotdns.org", "soxnewwork.homedns.org", "payproofkit.com",
+                 "cdn007-digitaldownloads.com", "mo7sen.dev", "007.from-ak.com"],
+  "relayIps": ["185.99.255.28", "155.94.150.39", "185.241.211.197"],
+  "dynamicDnsSuffixes": ["gotdns.org", "homedns.org", "dyndns.org", "ddns.net", "duckdns.org",
+                         "no-ip.org", "no-ip.biz", "hopto.org", "zapto.org", "servebeer.com",
+                         "serveftp.com", "sytes.net", "myftp.org", "freedns.afraid.org"],
+  "taskNames": ["TrapWatch"],
+  "runValueNames": ["RelayTrapLiteAlert"],
+  "runValueDataPatterns": ["RelayTrap", "sckit-"],
+  "folders": ["%ProgramData%\\RelayTrap"],
+  "tempPatterns": ["sckit-*"],
+  "fileNames": ["Panel-Lateral.ps1", "Panel-Lateral-free.ps1", "runnew.cmd", "Run-Lateral-Full.bat",
+                "ToolboxRelayUploader.exe", "Stage0Loader.ps1", "TrapWatch.ps1", "Lite-Alert.ps1",
+                "LabConfig.ps1", "Lab-context.json", "RelayTrap.cs", "RelayTrap.exe",
+                "Release-Machine.cmd", "Recover-ExecutionPolicy.cmd", "TRAP-PROOF.bat",
+                "Stop-LabTrap.bat", "sckit-run.bat", "sckit-decoder.ps1", "RELAY-TRAP-PROOF.txt"],
+  "processNames": ["RelayTrap.exe", "ToolboxRelayUploader.exe"],
+  "installerNames": ["ScreenConnect.ClientSetup", "UpdateConnect.ClientSetup"],
+  "scriptStrings": ["EadF.php", "payproofkit", "mo7sen", "cdn007-digitaldownloads", "RelayTrapLiteAlert", "TrapWatch",
+                    "ProgramData\\RelayTrap", "sckit-run", "sckit-decoder", "c=Exploited"]
+}
+'@
+
+# ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
 $script:LogLines = New-Object System.Collections.ArrayList
@@ -771,6 +817,353 @@ function Get-ConnectionsForPids {
 }
 
 # ---------------------------------------------------------------------------
+# Campaign indicators: per-instance warnings and the leftover/history check
+# ---------------------------------------------------------------------------
+function Get-ScIndicators {
+    # indicators.json next to the script wins; otherwise the embedded list.
+    param([string]$OverridePath)
+    if ($OverridePath -and (Test-Path -LiteralPath $OverridePath)) {
+        try {
+            $o = (Get-Content -LiteralPath $OverridePath -Raw) | ConvertFrom-Json
+            if ($o -and $o.rogueClientIds) {
+                $o | Add-Member -NotePropertyName Source -NotePropertyValue $OverridePath -Force
+                return $o
+            }
+        } catch { }
+        Write-Log "  ! indicators.json is unreadable or incomplete - using the built-in list" "Yellow"
+    }
+    $d = $DefaultIndicatorsJson | ConvertFrom-Json
+    $d | Add-Member -NotePropertyName Source -NotePropertyValue 'built-in list' -Force
+    return $d
+}
+
+function Get-ScHexIds {
+    # Every "(16 hex)" in the texts, lower case. A ScreenConnect client keeps
+    # its instance id in parentheses in its service and folder names even when
+    # the rest is renamed ("Windows Update Agent (de362a425905bcc4)").
+    param([string[]]$Texts)
+    $ids = New-Object System.Collections.ArrayList
+    foreach ($t in @($Texts)) {
+        if (-not $t) { continue }
+        foreach ($m in [regex]::Matches([string]$t, '\(([0-9a-fA-F]{16})\)')) {
+            $v = $m.Groups[1].Value.ToLowerInvariant()
+            if ($ids -notcontains $v) { [void]$ids.Add($v) }
+        }
+    }
+    return @($ids.ToArray())
+}
+
+function Test-ScHostInList {
+    # Exact host or a subdomain of a listed host (sc.payproofkit.com matches payproofkit.com).
+    param([string]$HostName, $List)
+    if (-not $HostName) { return $false }
+    $h = $HostName.Trim().TrimEnd('.').ToLowerInvariant()
+    foreach ($item in @($List)) {
+        if (-not $item) { continue }
+        $i = ([string]$item).Trim().TrimEnd('.').ToLowerInvariant()
+        if ($h -eq $i -or $h.EndsWith('.' + $i)) { return $true }
+    }
+    return $false
+}
+
+function Get-ScInstanceWarnings {
+    <#
+        Facts about one instance that point at an intruder. Level High = a
+        published campaign indicator matched; Level Review = a sign worth a
+        look, not proof (the customer's own IT can use an IP address relay).
+        Never changes the instance or the removal decision.
+    #>
+    param($Instance, $Indicators, $AllInstances)
+    $w = New-Object System.Collections.ArrayList
+    function Add-W { param($Level, $Code, $Text) [void]$w.Add([PSCustomObject]@{ Level = $Level; Code = $Code; Text = $Text }) }
+
+    $exe = $null
+    if ($Instance.File) { $exe = $Instance.File.Path }
+    $ids = @(Get-ScHexIds @([string]$Instance.Identifier, [string]$Instance.ServiceName, [string]$Instance.ServiceDisplayName,
+                            [string]$Instance.ServiceImagePath, [string]$Instance.InstallDir, [string]$Instance.MainExe, [string]$exe))
+    if ($Instance.Identifier -and $ids -notcontains ([string]$Instance.Identifier).ToLowerInvariant()) { $ids += ([string]$Instance.Identifier).ToLowerInvariant() }
+    foreach ($id in $ids) {
+        if (@($Indicators.rogueClientIds) -contains $id) {
+            Add-W 'High' 'RogueClientId' ("Client id $id is a published rogue id of the $($Indicators.name).")
+        }
+    }
+
+    $values = @()
+    if ($Instance.AllParams) { foreach ($k in @($Instance.AllParams.Keys)) { $values += [string]$Instance.AllParams[$k] } }
+    if ($Instance.CustomProperties) { foreach ($k in @($Instance.CustomProperties.Keys)) { $values += [string]$Instance.CustomProperties[$k] } }
+    foreach ($v in $values) {
+        foreach ($pfx in @($Indicators.customPropertyPrefixes)) {
+            if ($v -and $v.StartsWith([string]$pfx, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Add-W 'High' 'ExploitedTag' ("A launch property is '$v'. The $($Indicators.name) tags each install it pushes with '$pfx<number>'.")
+                break
+            }
+        }
+    }
+
+    $relay = [string]$Instance.RelayHost
+    if ($relay) {
+        if ((Test-ScHostInList $relay $Indicators.relayHosts) -or (@($Indicators.relayIps) -contains $relay.Trim())) {
+            Add-W 'High' 'IocRelay' ("Relay $relay is a published relay of the $($Indicators.name).")
+        } elseif ($relay -match '^\d{1,3}(\.\d{1,3}){3}$') {
+            Add-W 'Review' 'IpRelay' ("Relay $relay is a bare IP address. ScreenConnect Cloud relays are host names (*.screenconnect.com); check who owns this address.")
+        } elseif (Test-ScHostInList $relay $Indicators.dynamicDnsSuffixes) {
+            Add-W 'Review' 'DynamicDnsRelay' ("Relay $relay is on a free dynamic-DNS domain. Attackers use these; an IT company rarely does.")
+        }
+    }
+    foreach ($c in @($Instance.Connections)) {
+        if ($c -and (@($Indicators.relayIps) -contains [string]$c.RemoteAddress)) {
+            Add-W 'High' 'IocConnection' ("Live connection to $($c.RemoteAddress):$($c.RemotePort), a published $($Indicators.name) address.")
+        }
+    }
+
+    $display = [string]$Instance.ServiceDisplayName
+    if (-not $display) { $display = [string]$Instance.ServiceName }
+    if ($display -match '(?i)^(Windows|Microsoft)\b') {
+        Add-W 'Review' 'SystemLookalikeName' ("The service is called '$display', a Windows-like name. SCKit installed its client as 'Windows Update Agent (...)'.")
+    }
+
+    $others = @($AllInstances | Where-Object { $_ -and -not [object]::ReferenceEquals($_, $Instance) -and $_.Key -ne $Instance.Key })
+    $running = @($others | Where-Object { [string]$_.ServiceState -eq 'Running' })
+    if ($Instance.ServiceName -and [string]$Instance.ServiceState -ne 'Running' -and
+        [string]$Instance.ServiceStartMode -match '(?i)^(Manual|Disabled)$' -and $running.Count -gt 0) {
+        Add-W 'Review' 'StoppedBesideAnother' ("This client's service is stopped and set to $($Instance.ServiceStartMode) while another ScreenConnect client runs. SCKit stops the customer's own client this way and puts its copy in its place.")
+    }
+    return @($w.ToArray())
+}
+
+function Invoke-ScCampaignCheck {
+    <#
+        Read-only check for what the campaign leaves behind, and for its
+        traces in the event logs (these survive the kit's own cleanup stage).
+        Returns Findings (Level High / Review / Info), Checked (what ran) and
+        Errors (what could not be checked: never report those as clean).
+    #>
+    param($Indicators, $Processes, $ServiceInstallEvents, [int]$MaxEvents = 3000, [string]$ToolDir = $PSScriptRoot)
+    $findings = New-Object System.Collections.ArrayList
+    $errors   = New-Object System.Collections.ArrayList
+    $checked  = New-Object System.Collections.ArrayList
+    function Add-F {
+        param($Level, $Kind, $Where, $Detail, $TimeUtc)
+        [void]$findings.Add([PSCustomObject]@{ Level = $Level; Kind = $Kind; Where = [string]$Where; Detail = [string]$Detail; TimeUtc = $TimeUtc })
+    }
+    function Test-AnyText {
+        param([string]$Text, $Needles)
+        if (-not $Text) { return $null }
+        foreach ($n in @($Needles)) { if ($n -and $Text.IndexOf([string]$n, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return [string]$n } }
+        return $null
+    }
+    $elevated = $false
+    try { $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { }
+    $iocWords = @($Indicators.rogueClientIds) + @($Indicators.relayHosts) + @($Indicators.relayIps) + @($Indicators.taskNames) + @($Indicators.runValueNames)
+
+    $sysDrive = if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }
+    $winDir   = if ($env:windir) { $env:windir } else { "$sysDrive\Windows" }
+    $profiles = @()
+    try { $profiles = @(Get-ChildItem -LiteralPath "$sysDrive\Users" -Directory -Force -ErrorAction Stop | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }) } catch { [void]$errors.Add("user profiles: $($_.Exception.Message)") }
+    $tempRoots = @(Join-Path $winDir 'Temp') + @($profiles | ForEach-Object { Join-Path $_.FullName 'AppData\Local\Temp' })
+
+    # 1. Scheduled tasks
+    try {
+        foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+            $hit = Test-AnyText ([string]$t.TaskName) $Indicators.taskNames
+            if (-not $hit) {
+                $acts = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | '
+                $hit = Test-AnyText $acts (@($Indicators.runValueDataPatterns) + @($Indicators.relayHosts))
+            }
+            if ($hit) {
+                $acts = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | '
+                Add-F 'High' 'Scheduled task' ("$($t.TaskPath)$($t.TaskName)") ("matches '$hit'; runs: $acts") $null
+            }
+        }
+        [void]$checked.Add('scheduled tasks')
+    } catch { [void]$errors.Add("scheduled tasks: $($_.Exception.Message)") }
+
+    # 2. Run keys (machine + every loaded user hive)
+    $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+                 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce')
+    try {
+        # GetSubKeyNames lists the loaded hives without opening them (Get-ChildItem
+        # fails on a hive the caller cannot open, e.g. without admin).
+        foreach ($h in @([Microsoft.Win32.Registry]::Users.GetSubKeyNames() | Where-Object { $_ -notlike '*_Classes' })) {
+            $runKeys += "Registry::HKEY_USERS\$h\Software\Microsoft\Windows\CurrentVersion\Run"
+            $runKeys += "Registry::HKEY_USERS\$h\Software\Microsoft\Windows\CurrentVersion\RunOnce"
+        }
+    } catch { [void]$errors.Add("user registry hives: $($_.Exception.Message)") }
+    $unreadableRunKeys = 0
+    foreach ($rk in $runKeys) {
+        try { if (-not (Test-Path -LiteralPath $rk)) { continue } } catch { $unreadableRunKeys++; continue }
+        try {
+            $key = Get-Item -LiteralPath $rk -ErrorAction Stop
+            foreach ($name in @($key.GetValueNames())) {
+                $data = [string]$key.GetValue($name)
+                $hit = $null
+                if (@($Indicators.runValueNames) -contains $name) { $hit = $name } else { $hit = Test-AnyText $data $Indicators.runValueDataPatterns }
+                if ($hit) { Add-F 'High' 'Run key' ("$rk\$name") ("matches '$hit'; data: $data") $null }
+            }
+        } catch { $unreadableRunKeys++ }
+    }
+    if ($unreadableRunKeys -gt 0) { [void]$errors.Add("Run keys: $unreadableRunKeys of $($runKeys.Count) could not be read" + $(if (-not $elevated) { ' (run as administrator to read them)' } else { '' })) }
+    [void]$checked.Add('Run keys')
+
+    # 3. Folders, temp leftovers, named files, sqlite3.exe in temp folders
+    foreach ($f in @($Indicators.folders)) {
+        $p = [Environment]::ExpandEnvironmentVariables([string]$f)
+        if (Test-Path -LiteralPath $p) {
+            $list = @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Select-Object -First 25 | ForEach-Object { $_.FullName.Substring($p.Length).TrimStart('\') })
+            Add-F 'High' 'Folder' $p ("exists" + $(if ($list.Count) { "; contains: " + ($list -join ', ') } else { '' })) $null
+        }
+    }
+    foreach ($tr in $tempRoots) {
+        if (-not (Test-Path -LiteralPath $tr)) { continue }
+        foreach ($pat in @($Indicators.tempPatterns)) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $tr -Filter $pat -Force -ErrorAction SilentlyContinue)) {
+                Add-F 'High' 'Temp leftover' $item.FullName ("modified " + $item.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss') + " UTC") $null
+            }
+        }
+    }
+    $nameSet = @{}
+    foreach ($n in @($Indicators.fileNames)) { $nameSet[([string]$n).ToLowerInvariant()] = $true }
+    $fileRoots = @($tempRoots) + @(Join-Path $sysDrive 'Users\Public') + @($profiles | ForEach-Object { Join-Path $_.FullName 'Downloads' }) + @($env:ProgramData)
+    $seenFiles = @{}
+    foreach ($root in ($fileRoots | Where-Object { $_ } | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        $isTemp = $tempRoots -contains $root
+        foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 3 -File -Force -ErrorAction SilentlyContinue)) {
+            $leaf = $file.Name.ToLowerInvariant()
+            if ($seenFiles.ContainsKey($file.FullName)) { continue }
+            if ($nameSet.ContainsKey($leaf)) {
+                $seenFiles[$file.FullName] = $true
+                Add-F 'High' 'Payload file' $file.FullName ("named like a $($Indicators.name) file; modified " + $file.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss') + " UTC") $null
+            } elseif ($leaf -eq 'sqlite3.exe' -and ($isTemp -or $file.FullName -like '*\Users\Public\*')) {
+                $seenFiles[$file.FullName] = $true
+                Add-F 'Review' 'sqlite3.exe in a temp folder' $file.FullName "SCKit drops sqlite3.exe to read saved browser logins and cookies. Legitimate programs rarely run it from Temp." $null
+            }
+        }
+    }
+    [void]$checked.Add('folders and files')
+
+    # 4. Running processes by name
+    foreach ($p in @($Processes)) {
+        if ($p -and (@($Indicators.processNames) -contains [string]$p.Name)) {
+            Add-F 'High' 'Process' ("$($p.Name) (PID $($p.ProcessId))") ([string]$p.ExecutablePath) $null
+        }
+    }
+    [void]$checked.Add('processes')
+
+    # 5. Port forwarding (netsh interface portproxy). The on-prem wave added
+    #    127.0.0.1:88 -> 185.241.211.197:80. Any rule is unusual on a workstation.
+    $ppRoot = 'HKLM:\SYSTEM\CurrentControlSet\Services\PortProxy'
+    try {
+        if (Test-Path -LiteralPath $ppRoot) {
+            foreach ($k in @(Get-ChildItem -LiteralPath $ppRoot -Recurse -ErrorAction Stop)) {
+                foreach ($name in @($k.GetValueNames())) {
+                    $to = [string]$k.GetValue($name)
+                    $level = if (Test-AnyText $to (@($Indicators.relayIps) + @($Indicators.relayHosts))) { 'High' } else { 'Review' }
+                    Add-F $level 'Port forwarding rule' ($k.PSChildName -replace '^.*PortProxy\\', '') ("listen $name -> connect $to (netsh interface portproxy)") $null
+                }
+            }
+        }
+        [void]$checked.Add('port forwarding')
+    } catch { [void]$errors.Add("port forwarding: $($_.Exception.Message)") }
+
+    # 6. Hosts file
+    $hostsPath = Join-Path $winDir 'System32\drivers\etc\hosts'
+    try {
+        foreach ($line in @(Get-Content -LiteralPath $hostsPath -ErrorAction Stop)) {
+            $t = ([string]$line).Trim()
+            if (-not $t -or $t.StartsWith('#')) { continue }
+            $hit = Test-AnyText $t (@($Indicators.relayHosts) + @($Indicators.relayIps))
+            if ($hit) { Add-F 'High' 'Hosts file' $hostsPath $t $null }
+        }
+        [void]$checked.Add('hosts file')
+    } catch { [void]$errors.Add("hosts file: $($_.Exception.Message)") }
+
+    # 7. DNS cache and live connections
+    try {
+        foreach ($e in @(Get-DnsClientCache -ErrorAction Stop)) {
+            if (Test-ScHostInList ([string]$e.Entry) $Indicators.relayHosts) { Add-F 'High' 'DNS cache' ([string]$e.Entry) ("resolved to " + [string]$e.Data) $null }
+        }
+        [void]$checked.Add('DNS cache')
+    } catch { [void]$errors.Add("DNS cache: $($_.Exception.Message)") }
+    try {
+        foreach ($c in @(Get-NetTCPConnection -ErrorAction Stop)) {
+            if (@($Indicators.relayIps) -contains [string]$c.RemoteAddress) {
+                $owner = @($Processes | Where-Object { [int]$_.ProcessId -eq [int]$c.OwningProcess } | Select-Object -First 1)
+                $who = if ($owner.Count) { "$($owner[0].Name) (PID $($c.OwningProcess)) $($owner[0].ExecutablePath)" } else { "PID $($c.OwningProcess)" }
+                Add-F 'High' 'Live connection' ("$($c.RemoteAddress):$($c.RemotePort)") ("$($c.State) from $who") $null
+            }
+        }
+        [void]$checked.Add('network connections')
+    } catch { [void]$errors.Add("network connections: $($_.Exception.Message)") }
+
+    # 8. Event logs. These survive the kit's cleanup stage (Blackpoint).
+    foreach ($e in @($ServiceInstallEvents)) {
+        $hit = Test-AnyText ([string]$e.Message) (@($iocWords) + @($Indicators.customPropertyPrefixes))
+        if ($hit) { Add-F 'High' 'Service installed (System 7045)' 'System log' ("matches '$hit': " + $e.Message) $e.TimeUtc }
+    }
+    function Read-Events {
+        param([hashtable]$Filter, [string]$Label)
+        try {
+            return @(Get-WinEvent -FilterHashtable $Filter -MaxEvents $MaxEvents -ErrorAction Stop)
+        } catch {
+            if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') { [void]$errors.Add("${Label}: $($_.Exception.Message)") }
+            return @()
+        }
+    }
+    function Get-EventText { param($Ev) try { return (([string]$Ev.Message) -replace '\s+', ' ').Trim() } catch { return '' } }
+    foreach ($spec in @(
+            @{ Filter = @{ LogName = 'Microsoft-Windows-TaskScheduler/Operational'; Id = 106 }; Label = 'task registered (TaskScheduler 106)' },
+            @{ Filter = @{ LogName = 'Security'; Id = 4698 }; Label = 'task created (Security 4698)' })) {
+        # Without admin, Windows answers "no events" for the Security log
+        # instead of "access denied": that must not read as checked.
+        if ($spec.Filter.LogName -eq 'Security' -and -not $elevated) { [void]$errors.Add("$($spec.Label): needs administrator"); continue }
+        $errBefore = $errors.Count
+        foreach ($ev in @(Read-Events $spec.Filter $spec.Label)) {
+            $msg = Get-EventText $ev
+            $hit = Test-AnyText $msg (@($Indicators.taskNames) + @($Indicators.runValueDataPatterns))
+            if ($hit) { Add-F 'High' $spec.Label $spec.Filter.LogName ("matches '$hit': " + $(if ($msg.Length -gt 400) { $msg.Substring(0, 400) + '...' } else { $msg })) $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') }
+        }
+        if ($errors.Count -eq $errBefore) { [void]$checked.Add($spec.Label) }
+    }
+    $errBefore = $errors.Count
+    foreach ($ev in @(Read-Events @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; Id = 1033, 11707 } 'installs (MsiInstaller 1033/11707)')) {
+        $msg = Get-EventText $ev
+        if (-not (Test-AnyText $msg (@($Indicators.installerNames) + @('ScreenConnect')))) { continue }
+        $hit = Test-AnyText $msg $iocWords
+        $level = if ($hit) { 'High' } else { 'Info' }
+        Add-F $level 'ScreenConnect install (MsiInstaller)' 'Application log' ($(if ($hit) { "matches '$hit': " } else { '' }) + $(if ($msg.Length -gt 300) { $msg.Substring(0, 300) + '...' } else { $msg })) $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+    }
+    if ($errors.Count -eq $errBefore) { [void]$checked.Add('installs (MsiInstaller 1033/11707)') }
+    $errBefore = $errors.Count
+    # PowerShell script block logging (4104), when it is on. Blocks that hold
+    # an indicator LIST are hunting scripts (this one included), not the kit.
+    foreach ($ev in @(Read-Events @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104 } 'PowerShell script blocks (4104)')) {
+        # This tool's own scripts get logged too (this run and earlier ones):
+        # skip blocks from this process or from a script in this tool's folder.
+        try { if ([int]$ev.ProcessId -eq $PID) { continue } } catch { }
+        $blockPath = ''
+        try { $blockPath = [string]$ev.Properties[4].Value } catch { }
+        if ($ToolDir -and $blockPath -and $blockPath.StartsWith($ToolDir, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $msg = Get-EventText $ev
+        $hit = Test-AnyText $msg $Indicators.scriptStrings
+        if (-not $hit) { continue }
+        if ($msg -match '(?i)DefaultIndicatorsJson|scriptStrings|RogueThumbprints|IocDomains|RogueClientIds|RogueIDs|Invoke-ScCampaignCheck|Get-ScInstanceWarnings') { continue }
+        $level = if (Test-AnyText $msg (@('EadF.php') + @($Indicators.relayHosts) + @($Indicators.relayIps))) { 'High' } else { 'Review' }
+        Add-F $level 'PowerShell script block (4104)' 'PowerShell log' ("contains '$hit': " + $(if ($msg.Length -gt 300) { $msg.Substring(0, 300) + '...' } else { $msg })) $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+    }
+    if ($errors.Count -eq $errBefore) { [void]$checked.Add('PowerShell script blocks (4104)') }
+
+    return [PSCustomObject]@{
+        Name     = [string]$Indicators.name
+        AsOf     = [string]$Indicators.asOf
+        Source   = [string]$Indicators.Source
+        Findings = @($findings.ToArray())
+        Checked  = @($checked.ToArray())
+        Errors   = @($errors.ToArray())
+    }
+}
+
+# ---------------------------------------------------------------------------
 # ScreenConnect deep module
 # ---------------------------------------------------------------------------
 function Invoke-ScreenConnectModule {
@@ -1150,15 +1543,29 @@ function Invoke-ScreenConnectModule {
 
     # --- 8. Historical instances from 7045 not present on disk ------------
     $historical = New-Object System.Collections.ArrayList
+    # A renamed copy's install event does not say ScreenConnect, but its
+    # service file name carries the launch string (SCKit installed one as
+    # "Windows Update Agent (<id>)"), so those events count too.
+    $liveServiceNames = @($instances.Values | ForEach-Object { $_.ServiceName } | Where-Object { $_ })
     foreach ($e in $Events) {
-        if ($e.Message -notmatch '(?i)ScreenConnect') { continue }
+        $renamedEvent = $false
+        if ($e.Message -notmatch '(?i)ScreenConnect') {
+            if (-not (Test-ScLaunchString $e.Message)) { continue }
+            $renamedEvent = $true
+        }
         $ident = Get-ScIdentifier $e.Message
+        if (-not $ident) { $ident = @(Get-ScHexIds @([string]$e.Message)) | Select-Object -First 1 }
         if ($ident -and $instances.Contains($ident)) { continue }
+        $liveMatch = $false
+        foreach ($sn in $liveServiceNames) {
+            if ($e.Message -match ('(?i)Service Name:\s*' + [regex]::Escape([string]$sn) + '\s+Service File Name')) { $liveMatch = $true; break }
+        }
+        if ($liveMatch) { continue }
         [void]$historical.Add([PSCustomObject]@{
             TimeUtc    = $e.TimeUtc
             Identifier = $ident
             Message    = $e.Message
-            Note       = "Service install event with no matching live install - possible removed or reinstalled instance"
+            Note       = $(if ($renamedEvent) { "RENAMED copy: a service carrying a ScreenConnect launch string was installed under another name, and is not present now" } else { "Service install event with no matching live install - possible removed or reinstalled instance" })
         })
     }
 
@@ -1404,6 +1811,30 @@ try {
         }
     }
 
+    # --- Campaign indicators -------------------------------------------------
+    # Per-instance warnings, then the leftover / event-history check. Both are
+    # read-only and never change what removal does; they tell the technician
+    # what the PC has been through. Only run with the ScreenConnect target.
+    $campaign = $null
+    if ($scResult) {
+        Write-Section "Known ScreenConnect campaign check"
+        $indicators = Get-ScIndicators -OverridePath (Join-Path $PSScriptRoot 'indicators.json')
+        Write-Log ("  Indicators: {0} (as of {1}, {2})" -f $indicators.name, $indicators.asOf, $indicators.Source) "Gray"
+        $allInst = @($scResult.Instances)
+        foreach ($inst in $allInst) {
+            $inst['Warnings'] = @(Get-ScInstanceWarnings -Instance $inst -Indicators $indicators -AllInstances $allInst)
+        }
+        try {
+            $campaign = Invoke-ScCampaignCheck -Indicators $indicators -Processes $processes -ServiceInstallEvents $events
+            if ($script:EventLogError) { $campaign.Errors = @($campaign.Errors) + @("service installs (System 7045): $($script:EventLogError)") }
+        } catch {
+            Write-Log "  ! Campaign check failed: $($_.Exception.Message)" "Yellow"
+            $campaign = [PSCustomObject]@{ Name = $indicators.name; AsOf = $indicators.asOf; Source = $indicators.Source; Findings = @(); Checked = @(); Errors = @("campaign check: $($_.Exception.Message)") }
+        }
+        $campaign | Add-Member -NotePropertyName InstanceCount -NotePropertyValue $allInst.Count -Force
+        $campaign | Add-Member -NotePropertyName MultipleClients -NotePropertyValue ($allInst.Count -gt 1) -Force
+    }
+
     # --- Console report: ScreenConnect ---
     if ($scResult) {
         Write-Section "ScreenConnect instances"
@@ -1414,6 +1845,11 @@ try {
         foreach ($i in $scResult.Instances) {
             Write-Host ""
             Write-Host ("  Instance: {0}" -f $(if ($i.Identifier) { $i.Identifier } else { $i.Key })) -ForegroundColor White
+            foreach ($wn in @($i.Warnings)) {
+                $line = "    {0}: {1}" -f $(if ($wn.Level -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK' }), $wn.Text
+                Write-Host $line -ForegroundColor $(if ($wn.Level -eq 'High') { 'Red' } else { 'Yellow' })
+                [void]$script:LogLines.Add($line)
+            }
             if ($i.Renamed) {
                 $line = "    RENAMED COPY: found only by its ScreenConnect launch string (the service/files do not carry the ScreenConnect name). Automatic removal skips it - remove it by hand."
                 Write-Host $line -ForegroundColor Red
@@ -1505,6 +1941,44 @@ try {
         }
     }
 
+    # --- Console report: campaign check ---
+    if ($campaign) {
+        Write-Section ("Known campaign: " + $campaign.Name + " (indicators as of " + $campaign.AsOf + ")")
+        if ($campaign.MultipleClients) {
+            $line = "  MORE THAN ONE ScreenConnect client is installed ($($campaign.InstanceCount)). SCKit adds a second client beside the customer's own one; confirm every relay host above."
+            Write-Host $line -ForegroundColor Yellow
+            [void]$script:LogLines.Add($line)
+        }
+        $shown = @($campaign.Findings | Where-Object { $_.Level -ne 'Info' })
+        if ($shown.Count -eq 0) {
+            $line = "  No leftovers or log traces of it were found in what was checked."
+            Write-Host $line -ForegroundColor Green
+            [void]$script:LogLines.Add($line)
+        }
+        foreach ($f in $shown) {
+            $line = "  [{0}] {1}: {2}{3}" -f $(if ($f.Level -eq 'High') { 'FOUND' } else { 'CHECK' }), $f.Kind, $f.Where, $(if ($f.TimeUtc) { " (" + $f.TimeUtc + " UTC)" } else { "" })
+            Write-Host $line -ForegroundColor $(if ($f.Level -eq 'High') { 'Red' } else { 'Yellow' })
+            [void]$script:LogLines.Add($line)
+            $line = "      " + $f.Detail
+            Write-Host $line -ForegroundColor Gray
+            [void]$script:LogLines.Add($line)
+        }
+        $infoCount = @($campaign.Findings | Where-Object { $_.Level -eq 'Info' }).Count
+        if ($infoCount -gt 0) {
+            $line = "  ScreenConnect install history (MsiInstaller): $infoCount event(s), listed in the report."
+            Write-Host $line -ForegroundColor Gray
+            [void]$script:LogLines.Add($line)
+        }
+        foreach ($er in @($campaign.Errors)) {
+            $line = "  NOT CHECKED - " + $er
+            Write-Host $line -ForegroundColor Yellow
+            [void]$script:LogLines.Add($line)
+        }
+        $line = "  A clean result here is not proof: the kit can delete its own traces. Never connect to a suspect PC through ScreenConnect."
+        Write-Host $line -ForegroundColor Gray
+        [void]$script:LogLines.Add($line)
+    }
+
     # --- Console report: other targets ---
     foreach ($g in $genericResult) {
         if (@($g.Hits).Count -eq 0) { continue }
@@ -1531,6 +2005,7 @@ try {
         TargetsSelected = @($selected | ForEach-Object { $_.id })
         EventLogError   = $script:EventLogError
         ScreenConnect   = $scResult
+        CampaignCheck   = $campaign
         OtherTargets    = $genericResult.ToArray()
     }
 
@@ -1550,6 +2025,10 @@ try {
     Write-Host ("  ScreenConnect instances : {0}" -f $scCount) -ForegroundColor $(if ($scCount -gt 0) { "Yellow" } else { "Green" })
     Write-Host ("  Installer files         : {0}" -f $scInstallerCount) -ForegroundColor $(if ($scInstallerCount -gt 0) { "Yellow" } else { "Green" })
     Write-Host ("  Other target artifacts  : {0}" -f $otherCount) -ForegroundColor $(if ($otherCount -gt 0) { "Yellow" } else { "Green" })
+    if ($campaign) {
+        $hi = @($campaign.Findings | Where-Object { $_.Level -eq 'High' }).Count + @($scResult.Instances | ForEach-Object { @($_.Warnings) } | Where-Object { $_.Level -eq 'High' }).Count
+        Write-Host ("  Known campaign matches  : {0}" -f $hi) -ForegroundColor $(if ($hi -gt 0) { "Red" } else { "Green" })
+    }
     if ($scResult -and @($scResult.ParseIssues).Count -gt 0) {
         Write-Host ("  PARSE PROBLEMS          : {0}  <-- needs attention" -f @($scResult.ParseIssues).Count) -ForegroundColor Red
     }
