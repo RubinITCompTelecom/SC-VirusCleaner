@@ -473,8 +473,14 @@ function New-DialogWindow {
         }
     }
     if ($TextInput -or $TypeWord) {
+        # The typed-word box says what goes in it, right above it (the message is above the detail list).
+        if ($TypeWord) {
+            $il = New-Object System.Windows.Controls.TextBlock
+            $il.Text = 'Type ' + $TypeWord + ' here to confirm:'; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
+            [void]$sp.Children.Add($il)
+        }
         $box = New-Object System.Windows.Controls.TextBox
-        $box.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
+        $box.Margin = New-Object System.Windows.Thickness(0, $(if ($TypeWord) { 4 } else { 12 }), 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
         $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
         $box.Background = Get-Brush 'Surface'; $box.Foreground = Get-Brush 'Foreground'; $box.BorderBrush = Get-Brush 'BorderStrong'
         $box.CaretBrush = Get-Brush 'Foreground'
@@ -682,7 +688,7 @@ function Resolve-Prompt {
         }
         'PersistRemove' {
             $r = Show-Dialog -Id 'PersistRemove' -Title 'Confirm persistence cleanup' -TypeWord 'REMOVE' `
-                -Message ('These exact persistence entries will be backed up and removed. Type REMOVE to confirm.') `
+                -Message ('These exact persistence entries will be backed up and removed.') `
                 -Detail $script:PersistenceSelectionText -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
             if ($r -and $r.Value -eq 'ok') { $send = $r.Text; $script:CloseLock = $true }
         }
