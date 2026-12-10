@@ -230,6 +230,46 @@
       </Setter>
     </Style>
 
+    <!-- Tick boxes in the token colours (the Windows default stays a white box in dark mode). Dialogs
+         get this style with the copy of the window's resources. -->
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Foreground}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <DockPanel Name="Root" Background="Transparent">
+              <Grid DockPanel.Dock="Left" Width="16" Height="16" Margin="0,1,9,0" VerticalAlignment="Top">
+                <Border Name="Box" CornerRadius="3" BorderThickness="1.5" BorderBrush="{DynamicResource Brush.Subtle}" Background="{DynamicResource Brush.Surface}"/>
+                <Path Name="Mark" Data="M 3.5,8 L 6.5,11 L 12.5,5" Stroke="{DynamicResource Brush.PrimaryForeground}" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+              </Grid>
+              <ContentPresenter VerticalAlignment="Top" RecognizesAccessKey="True"/>
+            </DockPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Primary}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Brush.Primary}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Primary}"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Brush.Ring}"/>
+                <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+                <Setter Property="Cursor" Value="Arrow"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="ProgressBar">
       <Setter Property="Height" Value="4"/>
       <Setter Property="BorderThickness" Value="0"/>
