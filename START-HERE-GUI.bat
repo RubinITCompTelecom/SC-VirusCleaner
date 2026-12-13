@@ -61,8 +61,10 @@ if errorlevel 1 (
     )
     echo  Requesting administrator privileges...
     rem This is the ONLY elevation request the tool makes.
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:SCC_SELF -ArgumentList '--elevation-attempted' -Verb RunAs"
-    if errorlevel 1 (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath $env:SCC_SELF -ArgumentList '--elevation-attempted' -Verb RunAs -ErrorAction Stop } catch { $e = $_.Exception; $v = $false; while ($e) { if (($e.PSObject.Properties['NativeErrorCode'] -and $e.NativeErrorCode -in 225,226) -or ($e.HResult -in -2147024671,-2147024670) -or ($e.Message -match '(?i)contains a virus|potentially unwanted software|blocked by your antivirus|malicious content')) { $v = $true; break }; $e = $e.InnerException }; Write-Error $_.Exception.Message; if ($v) { exit 225 } else { exit 1 } }"
+    set "SCC_ELEV_RC=!errorlevel!"
+    if "!SCC_ELEV_RC!"=="225" goto :virus_false_positive
+    if not "!SCC_ELEV_RC!"=="0" (
         echo.
         echo  [ERROR] Elevation could not be launched or was cancelled.
         echo          Re-run this script from an elevated command prompt.
@@ -94,8 +96,10 @@ echo.
 echo  SC-VirusCleaner - opening the window. Leave this console open.
 echo.
 rem -STA is required for WPF. The window runs elevated because this console is.
-powershell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "!SCC_DP0!gui\Start-CleanupGui.ps1"
+powershell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -Command "try { $global:LASTEXITCODE = 0; & (Join-Path $env:SCC_DP0 'gui\Start-CleanupGui.ps1'); if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } else { exit 0 } } catch { $e = $_.Exception; $v = (($_.FullyQualifiedErrorId -match 'ScriptContainedMaliciousContent') -or ([string]$_ -match '(?i)contains a virus|potentially unwanted software|blocked by your antivirus|malicious content')); while (-not $v -and $e) { if (($e.PSObject.Properties['NativeErrorCode'] -and $e.NativeErrorCode -in 225,226) -or ($e.HResult -in -2147024671,-2147024670) -or ($e.Message -match '(?i)contains a virus|potentially unwanted software|blocked by your antivirus|malicious content')) { $v = $true; break }; $e = $e.InnerException }; Write-Error $_; if ($v) { exit 225 } else { exit 1 } }"
 set "SCC_GUI_RC=!errorlevel!"
+if "!SCC_GUI_RC!"=="225" goto :virus_false_positive
+if "!SCC_GUI_RC!"=="226" goto :virus_false_positive
 if not "!SCC_GUI_RC!"=="0" (
     echo.
     echo  [ERROR] The window ended with an error ^(exit !SCC_GUI_RC!^). Read the message above.
@@ -107,5 +111,13 @@ exit /b !SCC_GUI_RC!
 :battery_not_confirmed
 echo.
 echo [CANCELLED] Battery warning was not confirmed. No cleanup stages ran.
+pause
+exit /b 1
+
+:virus_false_positive
+echo.
+echo  [FALSE POSITIVE] Microsoft Defender ^(or your antivirus^) flagged SC-VirusCleaner.
+echo  VirusTotal results: https://www.virustotal.com/gui/file/55143747409e65d201d2a09e90b2a19a6b66ba729a0f79532ae86b6a73395355
+echo.
 pause
 exit /b 1
