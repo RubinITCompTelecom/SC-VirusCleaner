@@ -815,6 +815,12 @@ function Show-Findings {
             [void]$ui.CardsHost.Children.Add($it)
         }
     }
+    if ($view.CampaignMatchCount -gt 0) {
+        $cm = New-Object System.Windows.Controls.TextBlock
+        $cm.Text = 'Known ScreenConnect campaign (SCKit / RelayTrap): ' + $view.CampaignMatchCount + ' match(es). See the report. Do not connect to this PC through ScreenConnect.'
+        $cm.TextWrapping = 'Wrap'; $cm.Foreground = Get-Brush 'DangerFg'; $cm.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
+        [void]$ui.CardsHost.Children.Add($cm)
+    }
     if ($view.ParseIssueCount -gt 0) {
         $pi = New-Object System.Windows.Controls.TextBlock
         $pi.Text = 'Parse problems: ' + $view.ParseIssueCount + ' (see the report).'; $pi.Foreground = Get-Brush 'DangerFg'; $pi.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)

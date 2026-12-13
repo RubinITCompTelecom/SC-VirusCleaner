@@ -793,6 +793,13 @@ function Test-ScreenConnectInstance {
     $notes = New-Object System.Collections.ArrayList
     $identity = Get-ScreenConnectIdentity
 
+    # A renamed copy (the detector found it only by its launch string) never
+    # passes the name gates below. Say why in plain words first, so the
+    # technician knows to remove it by hand rather than read it as a bug.
+    if ((Get-EntryPropertySafe -Instance $Instance -PropertyName 'Renamed') -eq $true) {
+        [void]$reasons.Add('renamed copy, found only by its ScreenConnect launch string; automatic removal handles only installs that carry the ScreenConnect name. Remove it by hand: stop and delete the service, end the process, quarantine the executable')
+    }
+
     # Collect evidence defensively (plan entry may be malformed)
     $svcName = [string](Get-EntryPropertySafe -Instance $Instance -PropertyName 'ServiceName')
     $pathStrings = New-Object System.Collections.ArrayList
