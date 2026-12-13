@@ -46,6 +46,40 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Repo = 'pupontech/SC-VirusCleaner'
+$DefaultVirusTotalUrl = 'https://www.virustotal.com/gui/file/55143747409e65d201d2a09e90b2a19a6b66ba729a0f79532ae86b6a73395355'
+$virusTotalUrl = $DefaultVirusTotalUrl
+
+function Test-SccVirusBlockError {
+    param($ErrorRecord)
+    if ($null -eq $ErrorRecord) { return $false }
+    if (($ErrorRecord -is [System.Management.Automation.ErrorRecord] -and $ErrorRecord.FullyQualifiedErrorId -match 'ScriptContainedMaliciousContent') -or [string]$ErrorRecord -match '(?i)contains a virus|potentially unwanted software|blocked by your antivirus|malicious content and has been blocked') {
+        return $true
+    }
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord] -and $null -ne $ErrorRecord.Exception) {
+        $queue.Enqueue($ErrorRecord.Exception)
+    } elseif ($ErrorRecord -is [System.Exception]) {
+        $queue.Enqueue($ErrorRecord)
+    }
+    while ($queue.Count -gt 0) {
+        $ex = $queue.Dequeue()
+        if ($null -eq $ex) { continue }
+        if ($ex.PSObject.Properties['NativeErrorCode'] -and ($ex.NativeErrorCode -eq 225 -or $ex.NativeErrorCode -eq 226)) {
+            return $true
+        }
+        if ($ex.HResult -eq -2147024671 -or $ex.HResult -eq -2147024670) {
+            return $true
+        }
+        if ($ex.Message -match '(?i)contains a virus|potentially unwanted software|blocked by your antivirus|malicious content and has been blocked') {
+            return $true
+        }
+        if ($null -ne $ex.InnerException) { $queue.Enqueue($ex.InnerException) }
+        if ($ex -is [System.AggregateException] -and $null -ne $ex.InnerExceptions) {
+            foreach ($inner in $ex.InnerExceptions) { $queue.Enqueue($inner) }
+        }
+    }
+    return $false
+}
 
 # Two release layouts exist. From 1.8.12-gui-alpha.3 on, the zip holds only
 # START-HERE-GUI.bat at the top and everything else (VERSION included) in
@@ -67,12 +101,17 @@ if (-not $Destination) {
 }
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
 
+try {
+
 Write-Host "== SC-VirusCleaner bootstrap ==" -ForegroundColor Cyan
 Write-Host ("  repo:       " + $Repo)
 Write-Host ("  install to: " + $Destination)
 
 # 1. Resolve the latest release and its deploy zip asset.
 $release = Invoke-RestMethod -Uri ("https://api.github.com/repos/" + $Repo + "/releases/latest") -Headers @{ 'User-Agent' = 'SC-VirusCleaner-bootstrap' } -UseBasicParsing -ErrorAction Stop
+if ($release.PSObject.Properties['body'] -and [string]$release.body -match 'https://www\.virustotal\.com/gui/file/[0-9a-fA-F]{64}') {
+    $virusTotalUrl = $Matches[0]
+}
 # Releases up to 1.8.13-beta.5 were named screenconnect-cleanup-v*.zip; prefer the new name.
 $asset = @($release.assets | Where-Object { $_.name -like 'SC-VirusCleaner-v*.zip' })[0]
 if (-not $asset) { $asset = @($release.assets | Where-Object { $_.name -like 'screenconnect-cleanup-v*.zip' })[0] }
@@ -171,4 +210,17 @@ if ($NoLaunch) {
     Start-Process -FilePath $bat -WorkingDirectory $runDir
 }
 Write-Host "== done ==" -ForegroundColor Cyan
+
+} catch {
+    if (Test-SccVirusBlockError $_) {
+        Write-Host ""
+        Write-Host ("  [ERROR] " + $_.Exception.Message) -ForegroundColor Red
+        Write-Host ""
+        Write-Host "  FALSE POSITIVE: Microsoft Defender (or your antivirus) flagged SC-VirusCleaner." -ForegroundColor Yellow
+        Write-Host ("  VirusTotal results: " + $virusTotalUrl) -ForegroundColor Cyan
+        Write-Host ""
+        return
+    }
+    throw
+}
 }
