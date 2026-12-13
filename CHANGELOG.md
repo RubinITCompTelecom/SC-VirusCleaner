@@ -2,6 +2,17 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## Unreleased
+
+- GUI users can review selected persistence entries and click **Remove** without typing. Closing the dialog still declines removal.
+- Optional steps now offer **Skip**. When all instances are kept, the review button says **Skip removal** or **Review installer files**. **Skip quarantine** records the files left in place.
+
+## [1.8.13-beta.9] - 2026-12-13 - 3-phase ScreenConnect detection upgrades (binary metadata, App-log activity, ClickOnce/Support, 7045 structured coverage, hardened installer & wrapper review boundary)
+- Detection (Phase 1 bug fixes): fixed launch-string parsing for XML-escaped `&amp;`, repeated `c=` values (mapped into `Custom1..Custom8` + `CustomPropertyValues`, never clobbered by trailing empty `&c=`), quoted spaces/parentheses, base64 `+` in `k=`, and strict-candidate ranking; captured `.config` evidence for renamed services via `EvidenceDir` while keeping `InstallDir` empty; raised Event ID `7045` cap from 400 to 10,000 with `Limit + 1` truncation tracking, structured `Properties` parsing, and renamed-service linkage; hardened the shared installer block (synced in `remove-screenconnect.ps1`) with cloud-only placeholder checks (`0x441000`), `UpdateConnect.ClientSetup` alias and unsigned-renamed review routing (preserving the revoked-cert quarantine policy), and `Zone.Identifier` download URL capture.
+- Detection (Phase 2 P0 review-only collectors): added unique executable `FileVersionInfo` + `ScreenConnect.Core.dll` / `ScreenConnect.Windows.dll` sidecar sweep across services and processes; added ScreenConnect Application Event Log provider discovery and `-FilterXPath` activity extraction; added ClickOnce (`%LOCALAPPDATA%\Apps\2.0`) and Temp one-shot Support client artifact scanning.
+- Detection (Phase 3 P1 review-only collectors): added Win32-filtered `HKLM\SYSTEM\CurrentControlSet\Services` registry fallback, generic ScreenConnect/launch-string matching on Scheduled Tasks, Run keys, and Uninstall metadata, plus System `7040`, elevation-gated Security `4697`, `MsiInstaller` `1034`/`11724`, and self-filtered Windows PowerShell `400` activity events.
+- Wrappers, GUI, reports, and tests: excluded `Renamed` instances from automatic removal plans and `kept-instances.json` in `Invoke-ReviewAndRemove.ps1` and `sc-cleanup.ps1`; separated `ManualReviewInstances` and `ReviewFindingsCount` in `gui/Gui.Core.psm1` and `gui/Start-CleanupGui.ps1` so manual-review findings never display as "nothing found"; added Review-only findings, Activity events, Scan coverage, and installer download URL sections to `New-InvestigationReport.ps1`; added `tests/test_detector_upgrades.ps1` and registered it in Windows CI.
+
 ## [1.8.13-beta.8] - 2026-12-13 - Renamed ScreenConnect copies and the SCKit / RelayTrap campaign are detected; faster GUI start, readable on small and dark screens (script-gui kit 2026-12-10.1)
 ## [1.8.13-beta.8] - 2026-12-10 - Faster GUI start, readable on small and dark screens (script-gui kit 2026-12-10.1)
 - GUI: the window no longer starts the C# compiler on every start (the screen-scaling and power-status calls are declared with Reflection.Emit instead of `Add-Type`), and the console output pump does less work per chunk of script output. In the kit this cut median start from 2.4 s to 1.6 s.
