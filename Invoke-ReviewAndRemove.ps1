@@ -189,18 +189,43 @@ Write-Line "Reviewing: $FindingsJson" 'Cyan'
 $findings = Get-Content -LiteralPath $FindingsJson -Raw | ConvertFrom-Json
 $sc = Get-Prop $findings 'ScreenConnect'
 $instances = @()
+$renamedInstances = @()
+$reviewFindings = @()
 # ScreenConnect installer files left in user folders (Downloads, Desktop,
 # Documents, Temp). They are never "kept": a leftover installer is not an
 # installed support agent. They are quarantined with the instances.
 $installerFiles = @()
 if ($sc) {
     $raw = Get-Prop $sc 'Instances'
-    $instances = Get-JsonItems $raw
+    $allInstances = Get-JsonItems $raw
+    $instances = @($allInstances | Where-Object { -not [bool](Get-Prop $_ 'Renamed') })
+    $renamedInstances = @($allInstances | Where-Object { [bool](Get-Prop $_ 'Renamed') })
     $installerFiles = Get-JsonItems (Get-Prop $sc 'InstallerFiles')
+    $reviewFindings = Get-JsonItems (Get-Prop $sc 'ReviewFindings')
+}
+
+if ($renamedInstances.Count -gt 0) {
+    Write-Line ""
+    Write-Line ("WARNING: " + $renamedInstances.Count + " RENAMED ScreenConnect copy(ies) detected (skipped by automatic removal - remove by hand):") 'Red'
+    foreach ($ri in $renamedInstances) {
+        $rid = Get-InstanceIdentifier $ri 0
+        $rsvc = Get-Prop $ri 'ServiceName'
+        $rexe = Get-Prop $ri 'MainExe'
+        $rhost = Get-Prop $ri 'RelayHost'
+        Write-Line ("    ! " + $rid + $(if ($rsvc) { "  service=" + $rsvc } else { '' }) + $(if ($rhost) { "  relay=" + $rhost } else { '' })) 'Yellow'
+        if ($rexe) { Write-Line ("        Executable: " + $rexe) 'Gray' }
+    }
+}
+if ($reviewFindings.Count -gt 0) {
+    Write-Line ("NOTE: " + $reviewFindings.Count + " review-only ScreenConnect finding(s) recorded in findings.json (not auto-removed; see report).") 'Yellow'
 }
 
 if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0) {
-    Write-Line "No live ScreenConnect instances in these findings - nothing to remove." 'Green'
+    if ($renamedInstances.Count -gt 0 -or $reviewFindings.Count -gt 0) {
+        Write-Line "No automatically removable ScreenConnect instances - manual review/removal is required for the findings above." 'Yellow'
+    } else {
+        Write-Line "No live ScreenConnect instances in these findings - nothing to remove." 'Green'
+    }
     exit 0
 }
 

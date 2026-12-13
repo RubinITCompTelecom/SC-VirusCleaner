@@ -996,7 +996,9 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
+        Instances = @(); ManualReviewInstances = @(); InstallerFiles = @(); OtherTargets = @()
+        ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
+        ReviewFindingsCount = 0; ActivityEventCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1007,7 +1009,9 @@ function Get-GuiFindingsView {
     $sc = Get-GuiProp $f 'ScreenConnect'
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
-    # Known-campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
+    $view.ReviewFindingsCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ReviewFindings')).Count
+    $view.ActivityEventCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ActivityEvents')).Count
+    # Campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
     # the cards stay neutral (D4); the report says what matched and where.
     $campHigh = @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'CampaignCheck') 'Findings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count
     foreach ($ci in $raw) { $campHigh += @(ConvertTo-GuiItems (Get-GuiProp $ci 'Warnings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count }
@@ -1024,9 +1028,10 @@ function Get-GuiFindingsView {
     $view.InstallerFiles = @($files)
 
     $items = New-Object System.Collections.ArrayList
+    $manualItems = New-Object System.Collections.ArrayList
     $n = 0
     foreach ($inst in $raw) {
-        $n++
+        $isRenamed = [bool](Get-GuiProp $inst 'Renamed')
         $id = Get-GuiProp $inst 'Identifier'
         if (-not $id) { $id = Get-GuiProp $inst 'Key' }
         if (-not $id) { $id = '(unidentified)' }
@@ -1035,6 +1040,19 @@ function Get-GuiFindingsView {
         $relay = $hostName
         if ($hostName -and $port) { $relay = $hostName + ':' + $port }
         $file = Get-GuiProp $inst 'File'
+        if ($isRenamed) {
+            [void]$manualItems.Add([pscustomobject]@{
+                    Number = 0; Identifier = [string]$id; Renamed = $true
+                    Relay = $relay; RelayHost = $hostName; RelayPort = [string]$port
+                    SessionType = [string](Get-GuiProp $inst 'SessionType')
+                    ServiceName = [string](Get-GuiProp $inst 'ServiceName'); ServiceState = [string](Get-GuiProp $inst 'ServiceState')
+                    SignatureStatus = [string](Get-GuiProp $file 'SignatureStatus'); SignerSubject = [string](Get-GuiProp $file 'SignerSubject')
+                    InstalledUtc = ''; InstallDir = ''; MainExe = [string](Get-GuiProp $inst 'MainExe')
+                    KeepSelectable = $false
+                })
+            continue
+        }
+        $n++
         [void]$items.Add([pscustomobject]@{
                 Number = $n; Identifier = [string]$id
                 Relay = $relay; RelayHost = $hostName; RelayPort = [string]$port
@@ -1045,6 +1063,7 @@ function Get-GuiFindingsView {
                 KeepSelectable = $true
             })
     }
+    $view.ManualReviewInstances = @($manualItems.ToArray())
     # -KeepIdentifier matches by identifier, case-insensitively. An unidentified or repeated
     # identifier would match more than one card, so those cannot be kept one at a time.
     $groups = @{}

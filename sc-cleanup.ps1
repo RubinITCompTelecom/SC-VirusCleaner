@@ -755,13 +755,20 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $findings = Get-Content -LiteralPath $findingsJson -Raw | ConvertFrom-Json
     $screenConnect = Get-PropertyValue $findings 'ScreenConnect'
     $instances = @()
+    $renamedInstances = @()
+    $reviewFindings = @()
     # NOTE: do NOT wrap this call in an outer @(). Get-JsonItems already
     # comma-protects its return value so an empty result stays Count=0; an
     # outer @() re-enumerates that single protected pipeline object and
     # turns a genuinely EMPTY array into a phantom 1-element array (whose
     # element is the empty array itself) - "Found 1 instance" with no real
     # data, which is why nothing was ever found to remove.
-    if ($screenConnect) { $instances = Get-JsonItems (Get-PropertyValue $screenConnect 'Instances') }
+    if ($screenConnect) {
+        $allInstances = Get-JsonItems (Get-PropertyValue $screenConnect 'Instances')
+        $instances = @($allInstances | Where-Object { -not [bool](Get-PropertyValue $_ 'Renamed') })
+        $renamedInstances = @($allInstances | Where-Object { [bool](Get-PropertyValue $_ 'Renamed') })
+        $reviewFindings = Get-JsonItems (Get-PropertyValue $screenConnect 'ReviewFindings')
+    }
     # ScreenConnect installer files left in user folders (Downloads, Desktop,
     # Documents, Temp). Same rule as the instances: approved together, moved
     # to quarantine, never deleted.
@@ -770,6 +777,12 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $removeInstances = New-Object System.Collections.ArrayList
     Write-StageLog ("Found " + $instances.Count + " ScreenConnect instance(s).")
     Write-StageLog ("Found " + $installerFiles.Count + " ScreenConnect installer file(s) in user folders.")
+    if ($renamedInstances.Count -gt 0) {
+        Write-StageLog ("Found " + $renamedInstances.Count + " RENAMED ScreenConnect copy(ies) (excluded from automatic removal - remove by hand).") 'Warn'
+    }
+    if ($reviewFindings.Count -gt 0) {
+        Write-StageLog ("Found " + $reviewFindings.Count + " review-only ScreenConnect finding(s) (excluded from automatic removal; see report).") 'Warn'
+    }
 
     $instanceNumber = 0
     foreach ($instance in $instances) {

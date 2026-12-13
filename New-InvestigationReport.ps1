@@ -255,12 +255,18 @@ $scParseIssues  = @()
 $scHistorical   = @()
 $scRawFiles     = @()
 $scInstallerFiles = @()
+$scReviewFindings = @()
+$scActivityEvents = @()
+$scScanCoverage   = @()
 if ($null -ne $scResult) {
     $scInstances   = @(Get-Items (Get-Prop $scResult 'Instances'))
     $scParseIssues = @(Get-Items (Get-Prop $scResult 'ParseIssues'))
     $scHistorical  = @(Get-Items (Get-Prop $scResult 'Historical'))
     $scRawFiles    = @(Get-Items (Get-Prop $scResult 'RawFilesSaved'))
     $scInstallerFiles = @(Get-Items (Get-Prop $scResult 'InstallerFiles'))
+    $scReviewFindings = @(Get-Items (Get-Prop $scResult 'ReviewFindings'))
+    $scActivityEvents = @(Get-Items (Get-Prop $scResult 'ActivityEvents'))
+    $scScanCoverage   = @(Get-Items (Get-Prop $scResult 'ScanCoverage'))
 }
 
 $otherHitTotal = 0
@@ -637,10 +643,18 @@ function Build-InstanceHtml {
 }
 
 $scSectionHtml = ''
+$incompleteCoverage = @($scScanCoverage | Where-Object { [string](Get-Prop $_ 'Status') -ne 'Complete' })
 if ($null -eq $scResult) {
     $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='muted'>ScreenConnect was not included as a scan target in this run (see Targets scanned in the Environment section).</p></section>"
 } elseif ($scCount -eq 0) {
-    $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='ok-line'>None found. No ScreenConnect / ConnectWise Control service, process, install directory, or uninstall entry was detected on this machine.</p></section>"
+    if ($scReviewFindings.Count -gt 0 -or $incompleteCoverage.Count -gt 0) {
+        $noteParts = @()
+        if ($scReviewFindings.Count -gt 0) { $noteParts += "$($scReviewFindings.Count) review-only finding(s) require manual inspection below" }
+        if ($incompleteCoverage.Count -gt 0) { $noteParts += "$($incompleteCoverage.Count) collector(s) had incomplete or skipped coverage" }
+        $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='warn-line'>No standard ScreenConnect instance was detected, but " + (Fmt ($noteParts -join ' and ')) + ".</p></section>"
+    } else {
+        $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='ok-line'>None found. No ScreenConnect / ConnectWise Control service, process, install directory, or uninstall entry was detected on this machine.</p></section>"
+    }
 } else {
     $cards = ''
     # Instances the technician marked legitimate in select mode (kept-instances.json): shown, but labelled KEPT.
@@ -696,7 +710,9 @@ if ($scInstallerFiles.Count -gt 0) {
             $leftShown++
             $leftTag = "<br><strong class='warn-line'>LEFT IN PLACE by the technician (not quarantined)</strong>"
         }
-        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))$leftTag</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
+        $hostUrl = [string](Get-Prop $f 'HostUrl')
+        $urlTag = if ($hostUrl) { "<br><span class='muted'>Download URL: $(Fmt $hostUrl)</span>" } else { '' }
+        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))$urlTag$leftTag</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
     }
     $scSectionHtml += @"
 <section id='screenconnect-installers'><h2>ScreenConnect installer files in user folders ($($scInstallerFiles.Count)$(if ($leftShown -gt 0) { ' - ' + $leftShown + ' left in place' }))</h2>
@@ -705,6 +721,64 @@ if ($scInstallerFiles.Count -gt 0) {
 <table class="data-table">
   <thead><tr><th>Path</th><th>User</th><th>Found by</th><th>Signature</th><th>Modified (UTC)</th><th>SHA256</th></tr></thead>
   <tbody>$rows</tbody>
+</table>
+</div>
+</section>
+"@
+}
+
+if ($scReviewFindings.Count -gt 0) {
+    $rfRows = ''
+    foreach ($rf in $scReviewFindings) {
+        $matched = (@(Get-Items (Get-Prop $rf 'MatchedBy')) -join ', ')
+        $rfRows += "<tr><td>$(Fmt (Get-Prop $rf 'Kind'))</td><td>$(Fmt (Get-Prop $rf 'Source'))</td><td class='mono'>$(Fmt (Get-Prop $rf 'Identity'))</td><td class='mono'>$(Fmt (Get-Prop $rf 'Path'))</td><td>$(Fmt $matched)</td><td>$(Fmt (Get-Prop $rf 'Reason'))</td></tr>`n"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-review'><h2>Review-only ScreenConnect findings ($($scReviewFindings.Count))</h2>
+<p class='muted'>Additional evidence collected for technician review (binary metadata, ClickOnce/Support clients, persistence/uninstall references, cloud-only placeholders, or registry-only services). Never auto-removed.</p>
+<div class="table-scroll">
+<table class="data-table">
+  <thead><tr><th>Kind</th><th>Source</th><th>Identity</th><th>Path / Target</th><th>Matched by</th><th>Reason</th></tr></thead>
+  <tbody>$rfRows</tbody>
+</table>
+</div>
+</section>
+"@
+}
+
+if ($scActivityEvents.Count -gt 0) {
+    $aeRows = ''
+    foreach ($ae in @($scActivityEvents | Select-Object -First 100)) {
+        $aeRows += "<tr><td>$(Fmt (Get-Prop $ae 'TimeUtc'))</td><td>$(Fmt (Get-Prop $ae 'LogName'))</td><td>$(Fmt (Get-Prop $ae 'EventId'))</td><td>$(Fmt (Get-Prop $ae 'Activity'))</td><td>$(Fmt (Get-Prop $ae 'Detail'))</td></tr>`n"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-activity'><h2>ScreenConnect activity events ($($scActivityEvents.Count))</h2>
+<p class='muted'>Client Application log events and related service/MSI/PowerShell activity.</p>
+<div class="table-scroll">
+<table class="data-table">
+  <thead><tr><th>Time (UTC)</th><th>Log</th><th>Event ID</th><th>Activity</th><th>Detail</th></tr></thead>
+  <tbody>$aeRows</tbody>
+</table>
+</div>
+</section>
+"@
+}
+
+if ($scScanCoverage.Count -gt 0) {
+    $covRows = ''
+    foreach ($cov in $scScanCoverage) {
+        $oldest = [string](Get-Prop $cov 'OldestEventReadUtc')
+        $newest = [string](Get-Prop $cov 'NewestEventReadUtc')
+        $range = if ($oldest -or $newest) { "$oldest to $newest" } else { '' }
+        $covRows += "<tr><td>$(Fmt (Get-Prop $cov 'Collector'))</td><td>$(Fmt (Get-Prop $cov 'Status'))</td><td>$(Fmt (Get-Prop $cov 'EventsRead'))</td><td>$(Fmt (Get-Prop $cov 'Truncated'))</td><td>$(Fmt $range)</td><td>$(Fmt (Get-Prop $cov 'Error'))</td></tr>`n"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-coverage'><h2>Detection scan coverage</h2>
+<p class='muted'>Shows how far back each event log was read and whether any collector was capped, skipped, or unavailable.</p>
+<div class="table-scroll">
+<table class="data-table">
+  <thead><tr><th>Collector</th><th>Status</th><th>Items / Events read</th><th>Truncated</th><th>Time window (UTC)</th><th>Error / Note</th></tr></thead>
+  <tbody>$covRows</tbody>
 </table>
 </div>
 </section>

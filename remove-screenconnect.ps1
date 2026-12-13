@@ -2049,6 +2049,19 @@ function Clean-Persistence {
 # (tests\test_installer_file_quarantine.ps1 checks it). Detection lists the
 # installer files, the plan carries them, and removal re-checks each one with
 # this same code before it is moved to quarantine.
+function Test-ScLocalFileAvailable {
+    # Returns $true when the file is locally materialized and not a reparse
+    # point or cloud-only placeholder (OneDrive Offline 0x1000, RecallOnOpen
+    # 0x40000, RecallOnDataAccess 0x400000). Uses integer bitmasks for .NET
+    # Framework 4.x / PS 5.1 compatibility.
+    param([Parameter(Mandatory = $true)]$Item)
+    if ($null -eq $Item) { return $false }
+    $attrInt = [int]$Item.Attributes
+    if (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    if (($attrInt -band 0x441000) -ne 0) { return $false }
+    return $true
+}
+
 function Get-ScInstallerScanRoots {
     <#
         The standard folders of every user profile on this PC, plus Public,
@@ -2162,17 +2175,34 @@ function Test-ScInstallerFile {
               data says ScreenConnect. That catches a renamed copy
               (invoice.exe) and leaves other ConnectWise products (Automate,
               RMM agents) alone.
+        Files with weaker indicators (renamed with ScreenConnect metadata but
+        no ConnectWise signature, UpdateConnect.ClientSetup alias alone, or
+        cloud-only placeholders matching the name) return IsInstaller = $false
+        and ReviewOnly = $true so removal never widens automatically.
     #>
-    param([Parameter(Mandatory = $true)][string]$Path)
-    $result = [ordered]@{ IsInstaller = $false; MatchedBy = ''; SignatureStatus = ''; SignerSubject = ''; ProductName = '' }
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$CloudOnly
+    )
+    $result = [ordered]@{ IsInstaller = $false; ReviewOnly = $false; ReviewReason = ''; MatchedBy = ''; SignatureStatus = ''; SignerSubject = ''; ProductName = '' }
     $leaf = [System.IO.Path]::GetFileName($Path)
     if ($leaf -notmatch '(?i)\.(exe|msi)$') { return [PSCustomObject]$result }
     $nameSaysSc = ($leaf -match '(?i)screen\s*connect|connectwise[ ._-]*control')
+    $aliasSaysSc = ($leaf -match '(?i)updateconnect[ ._-]*clientsetup')
+    if ($CloudOnly) {
+        if ($nameSaysSc -or $aliasSaysSc) {
+            $result.ReviewOnly = $true
+            $result.ReviewReason = 'cloud-only placeholder file (not downloaded locally)'
+            $result.MatchedBy = if ($nameSaysSc) { 'file name (cloud-only placeholder)' } else { 'installer alias (cloud-only placeholder)' }
+        }
+        return [PSCustomObject]$result
+    }
     $result.ProductName = [string](Get-ScInstallerProductName -Path $Path)
+    $metaSaysSc = ($result.ProductName -match '(?i)ScreenConnect')
     # Reading a signature hashes the whole file and is slow (a Downloads
     # folder full of installers took minutes), so it is read only for a file
-    # whose name or product data already says ScreenConnect.
-    if (-not $nameSaysSc -and $result.ProductName -notmatch '(?i)ScreenConnect') { return [PSCustomObject]$result }
+    # whose name, alias, or product data already says ScreenConnect.
+    if (-not $nameSaysSc -and -not $aliasSaysSc -and -not $metaSaysSc) { return [PSCustomObject]$result }
     try {
         $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
         $result.SignatureStatus = [string]$sig.Status
@@ -2183,9 +2213,17 @@ function Test-ScInstallerFile {
     if ($nameSaysSc) {
         $result.IsInstaller = $true
         $result.MatchedBy = 'file name'
-    } elseif (($result.SignerSubject -match '(?i)ConnectWise|ScreenConnect') -and ($result.ProductName -match '(?i)ScreenConnect')) {
+    } elseif (($result.SignerSubject -match '(?i)ConnectWise|ScreenConnect') -and $metaSaysSc) {
         $result.IsInstaller = $true
         $result.MatchedBy = 'ConnectWise signature and ScreenConnect product name (renamed file)'
+    } elseif ($metaSaysSc) {
+        $result.ReviewOnly = $true
+        $result.ReviewReason = 'ScreenConnect product metadata without ConnectWise signature (renamed file)'
+        $result.MatchedBy = 'product metadata (unverified signer)'
+    } elseif ($aliasSaysSc) {
+        $result.ReviewOnly = $true
+        $result.ReviewReason = 'known campaign installer alias (UpdateConnect.ClientSetup)'
+        $result.MatchedBy = 'campaign installer alias'
     }
     return [PSCustomObject]$result
 }
@@ -2196,8 +2234,17 @@ function Find-ScInstallerFiles {
         never through a junction or symbolic link) for .exe and .msi files up
         to 200 MB and returns the ones Test-ScInstallerFile identifies, with
         the SHA256 the removal re-checks before it moves anything.
+        When -ReviewFindings is passed, review-only installer hits (cloud-only
+        placeholders, unsigned renamed metadata matches, campaign aliases, or
+        locked files whose SHA256 failed) are appended there instead of
+        entering the eligible installer list.
     #>
-    param([object[]]$Roots, [int]$MaxDepth = 2, [long]$MaxBytes = 200MB)
+    param(
+        [object[]]$Roots,
+        [int]$MaxDepth = 2,
+        [long]$MaxBytes = 200MB,
+        [System.Collections.ArrayList]$ReviewFindings = $null
+    )
     $found = New-Object System.Collections.ArrayList
     $seen = @{}
     foreach ($root in @($Roots)) {
@@ -2209,20 +2256,67 @@ function Find-ScInstallerFiles {
             $children = @()
             try { $children = @(Get-ChildItem -LiteralPath $next.Dir -Force -ErrorAction Stop) } catch { continue }
             foreach ($child in $children) {
-                if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $attrInt = [int]$child.Attributes
+                $isReparse = (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                $isCloudOnly = (($attrInt -band 0x441000) -ne 0)
                 if ($child.PSIsContainer) {
+                    if ($isReparse -or $isCloudOnly) { continue }
                     if ($next.Depth -lt $MaxDepth) { $queue.Enqueue([PSCustomObject]@{ Dir = $child.FullName; Depth = ($next.Depth + 1) }) }
                     continue
                 }
                 if ($child.Name -notmatch '(?i)\.(exe|msi)$') { continue }
-                if ($child.Length -le 0 -or $child.Length -gt $MaxBytes) { continue }
+                if ($isReparse -and -not $isCloudOnly) { continue }
+                if (-not $isCloudOnly -and ($child.Length -le 0 -or $child.Length -gt $MaxBytes)) { continue }
                 $key = $child.FullName.ToLowerInvariant()
                 if ($seen.ContainsKey($key)) { continue }
                 $seen[$key] = $true
-                $match = Test-ScInstallerFile -Path $child.FullName
+                if ($isCloudOnly) {
+                    $match = Test-ScInstallerFile -Path $child.FullName -CloudOnly
+                } else {
+                    if (-not (Test-ScLocalFileAvailable -Item $child)) { continue }
+                    $match = Test-ScInstallerFile -Path $child.FullName
+                }
+                if ($match.ReviewOnly) {
+                    if ($null -ne $ReviewFindings) {
+                        [void]$ReviewFindings.Add([PSCustomObject]@{
+                            Kind               = 'Installer'
+                            Source             = 'UserFolder'
+                            Identity           = $child.Name
+                            Path               = $child.FullName
+                            Owner              = $root.Owner
+                            Folder             = $root.Folder
+                            MatchedBy          = @($match.MatchedBy)
+                            Reason             = $match.ReviewReason
+                            SignatureStatus    = $match.SignatureStatus
+                            SignerSubject      = $match.SignerSubject
+                            ProductName        = $match.ProductName
+                            ModifiedUtc        = $child.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                        })
+                    }
+                    continue
+                }
                 if (-not $match.IsInstaller) { continue }
                 $sha = $null
                 try { $sha = (Get-FileHash -LiteralPath $child.FullName -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+                if (-not $sha) {
+                    if ($null -ne $ReviewFindings) {
+                        [void]$ReviewFindings.Add([PSCustomObject]@{
+                            Kind               = 'Installer'
+                            Source             = 'UserFolder'
+                            Identity           = $child.Name
+                            Path               = $child.FullName
+                            Owner              = $root.Owner
+                            Folder             = $root.Folder
+                            MatchedBy          = @($match.MatchedBy)
+                            Reason             = 'SHA256 could not be computed (file may be locked); excluded from automatic quarantine'
+                            SignatureStatus    = $match.SignatureStatus
+                            SignerSubject      = $match.SignerSubject
+                            ProductName        = $match.ProductName
+                            ModifiedUtc        = $child.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                        })
+                    }
+                    continue
+                }
                 [void]$found.Add([PSCustomObject]@{
                     Path            = $child.FullName
                     Owner           = $root.Owner
@@ -2257,11 +2351,15 @@ function Test-PlannedInstallerFile {
     param($Entry, [object[]]$Roots)
     $path = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Path')
     $expectedSha = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Sha256')
+    $reviewOnly = [bool](Get-EntryPropertySafe -Instance $Entry -PropertyName 'ReviewOnly')
     $fail = { param($why) [PSCustomObject]@{ Ok = $false; Path = $path; Reason = $why; Match = $null } }
+    if ($reviewOnly) { return (& $fail 'entry is review-only and not eligible for automatic quarantine') }
     if (-not $path) { return (& $fail 'plan entry has no Path') }
     if ($path -notmatch '^[A-Za-z]:\\' -or $path -notmatch '(?i)\.(exe|msi)$') { return (& $fail 'not an .exe or .msi path on a local drive') }
     if (-not $expectedSha) { return (& $fail 'plan entry has no SHA256 from the review') }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [PSCustomObject]@{ Ok = $true; Path = $path; Reason = 'AlreadyAbsent'; Match = $null } }
+    $fileItem = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not (Test-ScLocalFileAvailable -Item $fileItem)) { return (& $fail 'file is a cloud-only placeholder or reparse point and will not be hydrated or quarantined automatically') }
     $contained = $false
     foreach ($root in @($Roots)) {
         if ($root -and $root.Path -and (Test-PathContained -Root ([string]$root.Path) -Candidate $path)) { $contained = $true; break }

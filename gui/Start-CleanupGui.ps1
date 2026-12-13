@@ -795,8 +795,34 @@ function Show-Findings {
     $head = New-Object System.Windows.Controls.TextBlock
     $head.FontSize = 15; $head.FontWeight = 'SemiBold'; $head.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
     $n = @($view.Instances).Count
-    $head.Text = $(if ($n -eq 0) { 'No ScreenConnect instance was found.' } else { 'ScreenConnect instances found: ' + $n })
+    $manualCount = @($view.ManualReviewInstances).Count
+    $reviewCount = [int]$view.ReviewFindingsCount
+    $head.Text = if ($n -gt 0) {
+        'ScreenConnect instances found: ' + $n
+    } elseif ($manualCount -gt 0 -or $reviewCount -gt 0) {
+        'No standard ScreenConnect instance found, but manual-review findings require attention.'
+    } else {
+        'No ScreenConnect instance was found.'
+    }
     [void]$ui.CardsHost.Children.Add($head)
+    if ($manualCount -gt 0) {
+        $mh = New-Object System.Windows.Controls.TextBlock
+        $mh.Text = 'Renamed ScreenConnect copies (' + $manualCount + ' - automatic removal skips these; remove by hand):'
+        $mh.FontWeight = 'SemiBold'; $mh.TextWrapping = 'Wrap'; $mh.Foreground = Get-Brush 'DangerFg'; $mh.Margin = New-Object System.Windows.Thickness(0, 4, 0, 4)
+        [void]$ui.CardsHost.Children.Add($mh)
+        foreach ($mi in @($view.ManualReviewInstances)) {
+            $mt = New-Object System.Windows.Controls.TextBlock
+            $mt.Text = $mi.Identifier + $(if ($mi.ServiceName) { '  service=' + $mi.ServiceName } else { '' }) + $(if ($mi.Relay) { '  relay=' + $mi.Relay } else { '' }) + $(if ($mi.MainExe) { '  exe=' + $mi.MainExe } else { '' })
+            $mt.TextWrapping = 'Wrap'; $mt.Foreground = Get-Brush 'Muted'; $mt.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            [void]$ui.CardsHost.Children.Add($mt)
+        }
+    }
+    if ($reviewCount -gt 0) {
+        $rfNote = New-Object System.Windows.Controls.TextBlock
+        $rfNote.Text = 'Review-only ScreenConnect findings: ' + $reviewCount + ' (not auto-removed; see the HTML report).'
+        $rfNote.TextWrapping = 'Wrap'; $rfNote.Foreground = Get-Brush 'DangerFg'; $rfNote.Margin = New-Object System.Windows.Thickness(0, 4, 0, 6)
+        [void]$ui.CardsHost.Children.Add($rfNote)
+    }
     if ($Choose -and $n -gt 0) {
         $hint = New-Object System.Windows.Controls.TextBlock
         $hint.TextWrapping = 'Wrap'; $hint.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8); $hint.Foreground = Get-Brush 'Muted'
