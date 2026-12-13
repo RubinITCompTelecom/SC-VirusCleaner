@@ -216,8 +216,9 @@ try {
     Check 'System 7040 matches renamed service via Properties[3] and handles null TimeCreated' (@($addOut.Events | Where-Object { $_.EventId -eq 7040 }).Count -eq 1)
 
     # 11. Invoke-ReviewAndRemove exits 1 (not 0) when a live Renamed instance is present
-    $wrapProc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repoRoot 'Invoke-ReviewAndRemove.ps1'), '-FindingsJson', $fJson, '-WorkDir', (Join-Path $tmp 'wrap')) -Wait -PassThru -NoNewWindow
-    Check 'Invoke-ReviewAndRemove exits 1 when live Renamed copy remains' ($wrapProc.ExitCode -eq 1)
+    $psExe = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
+    & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'Invoke-ReviewAndRemove.ps1') -FindingsJson $fJson -WorkDir (Join-Path $tmp 'wrap') | Out-Null
+    Check 'Invoke-ReviewAndRemove exits 1 when live Renamed copy remains' ($LASTEXITCODE -eq 1)
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }

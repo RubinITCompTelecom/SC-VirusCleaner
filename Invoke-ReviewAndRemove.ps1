@@ -220,10 +220,19 @@ if ($reviewFindings.Count -gt 0) {
     Write-Line ("NOTE: " + $reviewFindings.Count + " review-only ScreenConnect finding(s) recorded in findings.json (not auto-removed; see report).") 'Yellow'
 }
 
+function Exit-Review {
+    param([int]$Code = 0)
+    if ($renamedInstances.Count -gt 0) {
+        Write-Line ("NOT REMOVED (renamed copy - remove by hand): " + $renamedInstances.Count + " instance(s) were skipped by automatic removal:") 'Red'
+        foreach ($ri in $renamedInstances) { Write-Line ("  - " + (Get-InstanceIdentifier $ri 0)) 'Red' }
+        if ($Code -eq 0) { $Code = 1 }
+    }
+    exit $Code
+}
+
 if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0) {
     if ($renamedInstances.Count -gt 0) {
-        Write-Line ("NOT REMOVED: " + $renamedInstances.Count + " renamed ScreenConnect copy(ies) could not be removed automatically and remain installed. Remove by hand.") 'Red'
-        exit 1
+        Exit-Review -Code 1
     } elseif ($reviewFindings.Count -gt 0) {
         Write-Line "No automatically removable ScreenConnect instances - review the findings above." 'Yellow'
         exit 0
@@ -411,7 +420,7 @@ if ($selectMode -and $removeInstances.Count -eq 0 -and $installerFiles.Count -eq
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Every detected instance was kept - nothing to remove. Recorded in kept-instances.json." 'Green'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # --- Confirmation -----------------------------------------------------------
@@ -438,15 +447,7 @@ $confirmed = $false
 $skipInstallerIdx = @()
 do {
     if ($selectMode) { Write-Host 'Remove the instances that are NOT kept? [y/N]' -NoNewline } else { Write-Host 'Remove all detected ScreenConnect instances? [y/N]' -NoNewline }
-    $response = [string](Read-Host)
-    # The GUI's explicit Skip quarantine records the choice. Closing the dialog sends plain n.
-    if ($response -ceq 'n keep' -and $removeInstances.Count -eq 0 -and $installerFiles.Count -gt 0) {
-        $leftInstallerFiles = @($installerFiles)
-        Save-KeptInstances -Dir $WorkDir
-        Write-Line 'Quarantine skipped. Recorded in kept-instances.json.' 'Green'
-        exit 0
-    }
-    $answer = ConvertFrom-RemoveAnswer -Text $response -InstallerCount $installerFiles.Count
+    $answer = ConvertFrom-RemoveAnswer -Text ([string](Read-Host)) -InstallerCount $installerFiles.Count
     if (-not $answer.Ok -and $answer.Message) { Write-Line ("  " + $answer.Message) 'Red' }
 } while (-not $answer.Ok)
 $confirmed = [bool]$answer.Confirmed
@@ -454,7 +455,7 @@ $skipInstallerIdx = @($answer.SkipIndexes)
 
 if (-not $confirmed) {
     Write-Line "Confirmation not given - nothing was removed." 'Yellow'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # Installer files the technician chose to leave in place are taken out of the plan here, so the
@@ -475,7 +476,7 @@ if ($removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0) {
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Nothing left to remove: every instance was kept and every installer file was left in place. Recorded in kept-instances.json." 'Green'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # --- Write the plan ---------------------------------------------------------

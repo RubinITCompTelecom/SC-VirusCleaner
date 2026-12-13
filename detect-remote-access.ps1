@@ -437,22 +437,30 @@ function Get-ScParamCandidate {
     }
 
     # Quoted / XML-attribute spans may contain spaces or parentheses inside
-    # custom properties (e.g. c1=Acme IT or c=Site (East)).
+    # custom properties (e.g. c1=Acme IT or c=Site (East)). Track matched
+    # ranges so the unquoted regex pass does not re-slice a quoted blob.
+    $quotedRanges = New-Object System.Collections.ArrayList
     foreach ($qm in [regex]::Matches($norm, '(?:"([^"\r\n<>]{12,})"|''([^''\r\n<>]{12,})'')')) {
         $inner = if ($qm.Groups[1].Success) { $qm.Groups[1].Value } else { $qm.Groups[2].Value }
         $inner = $inner.Trim()
         $qIdx = $inner.IndexOf('?')
         if ($qIdx -ge 0 -and $inner.Substring($qIdx) -match '(?i)^\??[a-z][a-z0-9]{0,3}=[^&\r\n<>]*&[a-z][a-z0-9]{0,3}=[^&\r\n<>]*&[a-z][a-z0-9]{0,3}=') {
             Add-Cand $inner.Substring($qIdx)
+            [void]$quotedRanges.Add(@($qm.Index, ($qm.Index + $qm.Length)))
         } elseif ($inner -match '(?i)^[a-z][a-z0-9]{0,3}=[^&\r\n<>]*&[a-z][a-z0-9]{0,3}=[^&\r\n<>]*&[a-z][a-z0-9]{0,3}=') {
             Add-Cand $inner
+            [void]$quotedRanges.Add(@($qm.Index, ($qm.Index + $qm.Length)))
         }
     }
 
     # Unquoted runs stop at whitespace/quotes/angle-brackets/closing-paren so
     # unquoted Event 7045 messages never swallow trailing event text.
     foreach ($m in $script:BlobRegex.Matches($norm)) {
-        Add-Cand $m.Value
+        $insideQuoted = $false
+        foreach ($qr in @($quotedRanges)) {
+            if ($m.Index -ge $qr[0] -and ($m.Index + $m.Length) -le $qr[1]) { $insideQuoted = $true; break }
+        }
+        if (-not $insideQuoted) { Add-Cand $m.Value }
     }
     return @($out.ToArray())
 }
@@ -1750,8 +1758,14 @@ function Invoke-ScreenConnectModule {
             if ($exe) { $slot.MainExe = $exe.FullName }
         }
 
-        $configs = @(Get-ChildItem -LiteralPath $configDir -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 20)
+        $allConfigs = @(Get-ChildItem -LiteralPath $configDir -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name)
         $mainExeConfigLeaf = if ($slot.MainExe) { ([System.IO.Path]::GetFileName([string]$slot.MainExe) + '.config') } else { '' }
+        # Prioritize <MainExe>.config ahead of the 20-file cap so it can never be pushed out alphabetically.
+        $configs = if ($mainExeConfigLeaf) {
+            @(@($allConfigs | Where-Object { $_.Name -ieq $mainExeConfigLeaf }) + @($allConfigs | Where-Object { $_.Name -ine $mainExeConfigLeaf }) | Select-Object -First 20)
+        } else {
+            @($allConfigs | Select-Object -First 20)
+        }
         foreach ($cfg in $configs) {
             if (([int]$cfg.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if (([int]$cfg.Attributes -band 0x441000) -ne 0) { continue }
@@ -2248,7 +2262,10 @@ function Get-ScApplicationActivity {
                 $raw = @($raw | Select-Object -First $MaxEventsPerProvider)
             }
             $examined += $raw.Count
-            foreach ($ev in $raw) { Add-AppEvent -Ev $ev }
+            foreach ($ev in $raw) {
+                [void](Update-AppWindow -Ev $ev)
+                Add-AppEvent -Ev $ev
+            }
         } catch {
             if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') {
                 [void]$errors.Add("provider ${prov}: $($_.Exception.Message)")
@@ -2300,6 +2317,7 @@ function Find-ScSupportArtifacts {
     param(
         $Profiles = $null,
         [string[]]$ExcludePaths = @(),
+        [string[]]$ExcludeDirs = @(),
         [int]$MaxEntriesPerRoot = 10000,
         [int]$BudgetSeconds = 60,
         [int]$MaxFindings = 200
@@ -2309,6 +2327,13 @@ function Find-ScSupportArtifacts {
     $excludeSet = @{}
     foreach ($ep in @($ExcludePaths)) {
         if ($ep) { $excludeSet[([string]$ep).ToLowerInvariant()] = $true }
+    }
+    $excludeDirPrefixes = New-Object System.Collections.ArrayList
+    foreach ($ed in @($ExcludeDirs)) {
+        if (-not [string]::IsNullOrWhiteSpace($ed)) {
+            $normDir = ([string]$ed).Trim().TrimEnd('\', '/').ToLowerInvariant() + '\'
+            if ($excludeDirPrefixes -notcontains $normDir) { [void]$excludeDirPrefixes.Add($normDir) }
+        }
     }
     if ($null -eq $Profiles) {
         if ($null -eq $script:UserProfileCache) { $script:UserProfileCache = @(Get-UserProfileRoots) }
@@ -2364,7 +2389,13 @@ function Find-ScSupportArtifacts {
                     if ($next.Depth -lt $r.MaxDepth) { $queue.Enqueue([PSCustomObject]@{ Dir = $child.FullName; Depth = ($next.Depth + 1) }) }
                     continue
                 }
-                if ($excludeSet.ContainsKey($child.FullName.ToLowerInvariant())) { continue }
+                $childLower = $child.FullName.ToLowerInvariant()
+                if ($excludeSet.ContainsKey($childLower)) { continue }
+                $inExcludedDir = $false
+                foreach ($dp in @($excludeDirPrefixes)) {
+                    if ($childLower.StartsWith($dp)) { $inExcludedDir = $true; break }
+                }
+                if ($inExcludedDir) { continue }
                 $leaf = $child.Name
                 $matched = $false; $matchedBy = ''; $reason = ''; $relayHost = $null
                 if ($leaf -ieq 'ScreenConnect.WindowsClient.exe' -or ($r.Scope -ne 'ClickOnce' -and $leaf -ieq 'ScreenConnect.ClientService.exe')) {
@@ -2534,7 +2565,6 @@ function Find-ScPersistenceAndUninstallReview {
                 if ($combined) { [void]$actParts.Add($combined) }
             }
             $acts = ($actParts.ToArray()) -join ' | '
-            if ($ToolDir -and $acts.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
             if ($acts -match '(?i)remove-screenconnect\.ps1|sc-cleanup\.ps1|detect-remote-access\.ps1') { continue }
             $hit = Test-ScArtifactText -Text ("$($t.TaskName) $($t.TaskPath) $acts")
             if ($hit) {
@@ -2575,7 +2605,6 @@ function Find-ScPersistenceAndUninstallReview {
             foreach ($vn in @($key.GetValueNames())) {
                 $examined++
                 $vd = [string]$key.GetValue($vn)
-                if ($ToolDir -and $vd.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
                 if ($vd -match '(?i)remove-screenconnect\.ps1|sc-cleanup\.ps1|detect-remote-access\.ps1') { continue }
                 $hit = Test-ScArtifactText -Text "$vn $vd"
                 if ($hit) {
@@ -3024,7 +3053,16 @@ try {
 
         try {
             $knownInstPaths = @($scResult.InstallerFiles | ForEach-Object { [string]$_.Path } | Where-Object { $_ })
-            $supRes = Find-ScSupportArtifacts -ExcludePaths $knownInstPaths
+            $knownInstDirs = New-Object System.Collections.ArrayList
+            foreach ($ci in @($scResult.Instances)) {
+                if ($ci.InstallDir) { [void]$knownInstDirs.Add([string]$ci.InstallDir) }
+                if ($ci.EvidenceDir) { [void]$knownInstDirs.Add([string]$ci.EvidenceDir) }
+                if ($ci.MainExe) {
+                    $md = Split-Path -Parent ([string]$ci.MainExe)
+                    if ($md) { [void]$knownInstDirs.Add($md) }
+                }
+            }
+            $supRes = Find-ScSupportArtifacts -ExcludePaths $knownInstPaths -ExcludeDirs @($knownInstDirs.ToArray())
             foreach ($sf in @($supRes.Findings)) { [void]$reviewFindings.Add($sf) }
             if ($supRes.Coverage) { [void]$scanCoverage.Add($supRes.Coverage) }
             Write-Log ("  ClickOnce / Support hits:     {0}" -f @($supRes.Findings).Count) "Gray"
