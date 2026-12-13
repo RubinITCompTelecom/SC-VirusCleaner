@@ -488,29 +488,35 @@ function ConvertFrom-ScParamBlob {
     return $out
 }
 
+function Test-ScLaunchBlob {
+    # Validates a single already-extracted parameter blob directly (without
+    # re-running Get-ScParamCandidate, so spaces/parens inside quoted custom
+    # properties are preserved). Requires e=Access|Support|Meeting, non-empty
+    # h=, GUID s=, and no conflicting duplicate identity keys.
+    param([string]$Blob)
+    if ([string]::IsNullOrEmpty($Blob)) { return $false }
+    $pairs = @{}
+    foreach ($p in @(Get-ScParameterPair -Blob $Blob)) {
+        $k = $p.Key.ToLowerInvariant()
+        if ($k -in @('e', 'h', 'p', 's')) {
+            if ($pairs.ContainsKey($k) -and $pairs[$k] -ne $p.Value) { return $false }
+        }
+        if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $p.Value }
+    }
+    if (-not $pairs.ContainsKey('e') -or $pairs['e'] -notmatch '^(?i)(Access|Support|Meeting)$') { return $false }
+    if (-not $pairs.ContainsKey('h') -or [string]::IsNullOrWhiteSpace($pairs['h'])) { return $false }
+    if (-not $pairs.ContainsKey('s') -or $pairs['s'] -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { return $false }
+    return $true
+}
+
 function Test-ScLaunchString {
     # Returns the launch string when $Text carries a real ScreenConnect
     # client launch string, else $null. Strict on purpose, because it is
-    # used on EVERY service and process, whatever they are called: it
-    # needs a session type (e=Access|Support|Meeting), a relay host (h=)
-    # and a session GUID (s=), with no conflicting duplicate identity keys.
+    # used on EVERY service and process, whatever they are called.
     param([string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return $null }
     foreach ($cand in @(Get-ScParamCandidate -Text $Text)) {
-        $pairs = @{}
-        $conflict = $false
-        foreach ($p in @(Get-ScParameterPair -Blob $cand)) {
-            $k = $p.Key.ToLowerInvariant()
-            if ($k -in @('e', 'h', 'p', 's')) {
-                if ($pairs.ContainsKey($k) -and $pairs[$k] -ne $p.Value) { $conflict = $true; break }
-            }
-            if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $p.Value }
-        }
-        if ($conflict) { continue }
-        if (-not $pairs.ContainsKey('e') -or $pairs['e'] -notmatch '^(?i)(Access|Support|Meeting)$') { continue }
-        if (-not $pairs.ContainsKey('h') -or [string]::IsNullOrWhiteSpace($pairs['h'])) { continue }
-        if (-not $pairs.ContainsKey('s') -or $pairs['s'] -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { continue }
-        return $cand
+        if (Test-ScLaunchBlob -Blob $cand) { return $cand }
     }
     return $null
 }
@@ -518,7 +524,7 @@ function Test-ScLaunchString {
 function Get-ScParamBlobRank {
     param([string]$Blob)
     if ([string]::IsNullOrEmpty($Blob)) { return 0 }
-    if (Test-ScLaunchString -Text $Blob) { return 3 }
+    if (Test-ScLaunchBlob -Blob $Blob) { return 3 }
     $norm = $Blob -ireplace '&amp;', '&'
     if ($norm -match '(?i)(^|[?&])h=[^&]+' -or $norm -match '(?i)(^|[?&])e=(Access|Support|Meeting)(&|$)') { return 2 }
     return 1
@@ -612,7 +618,7 @@ function Test-ScLocalFileAvailable {
     # point or cloud-only placeholder (OneDrive Offline 0x1000, RecallOnOpen
     # 0x40000, RecallOnDataAccess 0x400000). Uses integer bitmasks for .NET
     # Framework 4.x / PS 5.1 compatibility.
-    param([Parameter(Mandatory = $true)]$Item)
+    param([Parameter(Mandatory = $true)][AllowNull()]$Item)
     if ($null -eq $Item) { return $false }
     $attrInt = [int]$Item.Attributes
     if (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
@@ -1510,19 +1516,22 @@ function Invoke-ScreenConnectModule {
     }
 
     function Test-ScSafeEvidenceDir {
-        # Reject shared system/temp/profile roots so Step 5 never sweeps
-        # unrelated .config files from C:\Windows, C:\ProgramData, or Temp.
+        # Reject non-local/UNC paths and shared system/temp/user/profile roots
+        # so Step 5 never sweeps unrelated .config files.
         param([string]$Dir)
         if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+        if ($Dir -notmatch '^[A-Za-z]:\\') { return $false }
         try { $norm = [System.IO.Path]::GetFullPath($Dir).TrimEnd('\', '/') } catch { return $false }
         if ($norm -match '^[A-Za-z]:$') { return $false }
         $winDir = if ($env:SystemRoot) { $env:SystemRoot.TrimEnd('\', '/') } else { 'C:\Windows' }
+        $sysDrive = if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }
         $blocked = @(
             $winDir,
             (Join-Path $winDir 'System32'),
             (Join-Path $winDir 'SysWOW64'),
             (Join-Path $winDir 'Temp'),
             (Join-Path $winDir 'SystemTemp'),
+            (Join-Path $sysDrive 'Users'),
             ([string]$env:ProgramData).TrimEnd('\', '/'),
             ([string]$env:ProgramFiles).TrimEnd('\', '/'),
             ([string]${env:ProgramFiles(x86)}).TrimEnd('\', '/'),
@@ -1531,7 +1540,8 @@ function Invoke-ScreenConnectModule {
         foreach ($b in $blocked) {
             if ($norm -ieq $b) { return $false }
         }
-        if ($norm -match '(?i)\\AppData\\Local\\Temp$' -or $norm -match '(?i)^[A-Za-z]:\\Users\\[^\\]+$') { return $false }
+        if ($norm -match '(?i)\\AppData(\\(Local|Roaming)(\\Temp)?)?$') { return $false }
+        if ($norm -match '(?i)^[A-Za-z]:\\Users\\[^\\]+(\\(Desktop|Downloads|Documents))?$') { return $false }
         return $true
     }
 
@@ -1740,13 +1750,21 @@ function Invoke-ScreenConnectModule {
             if ($exe) { $slot.MainExe = $exe.FullName }
         }
 
-        $configs = @(Get-ChildItem -LiteralPath $configDir -Filter "*.config" -File -ErrorAction SilentlyContinue | Select-Object -First 20)
+        $configs = @(Get-ChildItem -LiteralPath $configDir -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 20)
+        $mainExeConfigLeaf = if ($slot.MainExe) { ([System.IO.Path]::GetFileName([string]$slot.MainExe) + '.config') } else { '' }
         foreach ($cfg in $configs) {
             if (([int]$cfg.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if (([int]$cfg.Attributes -band 0x441000) -ne 0) { continue }
             if ($cfg.Length -gt 1MB) { continue }
             $text = $null
             try { $text = Get-Content -LiteralPath $cfg.FullName -Raw -ErrorAction Stop } catch { }
+            # For renamed copies, only collect executable-specific config or
+            # configs independently verified to reference ScreenConnect / launch blob.
+            if ($slot.Renamed) {
+                $isExeCfg = ($mainExeConfigLeaf -and $cfg.Name -ieq $mainExeConfigLeaf)
+                $hasScRef = ($text -and ($text -match '(?i)ScreenConnect' -or (Test-ScLaunchString -Text $text)))
+                if (-not $isExeCfg -and -not $hasScRef) { continue }
+            }
             [void]$slot.ConfigFiles.Add([PSCustomObject]@{
                 Name        = $cfg.Name
                 Path        = $cfg.FullName
@@ -1859,6 +1877,7 @@ function Invoke-ScreenConnectModule {
         }
         [void]$connectionsByPid[$processKey].Add($connection)
     }
+    $eventList = @($Events)
     $linkedEventIndices = @{}
     foreach ($key in @($instances.Keys)) {
         $slot = $instances[$key]
@@ -1866,18 +1885,18 @@ function Invoke-ScreenConnectModule {
         $slot.Connections = @($pids | ForEach-Object {
             if ($connectionsByPid.ContainsKey($_)) { $connectionsByPid[$_] }
         })
-        for ($ei = 0; $ei -lt @($Events).Count; $ei++) {
-            $e = @($Events)[$ei]
+        for ($ei = 0; $ei -lt $eventList.Count; $ei++) {
+            $e = $eventList[$ei]
             $evSvcName = if ($e.PSObject.Properties['ServiceName']) { [string]$e.ServiceName } else { '' }
             $evImgPath = if ($e.PSObject.Properties['ImagePath']) { [string]$e.ImagePath } else { '' }
             $evMsg     = if ($e.PSObject.Properties['Message']) { [string]$e.Message } else { '' }
             $hit = $false
-            if ($slot.ServiceName -and $evSvcName -and $evSvcName -ieq [string]$slot.ServiceName) {
+            if ($evSvcName -and (($slot.ServiceName -and $evSvcName -ieq [string]$slot.ServiceName) -or ($slot.ServiceDisplayName -and $evSvcName -ieq [string]$slot.ServiceDisplayName))) {
                 $hit = $true
             } elseif ($evMsg -match '(?i)ScreenConnect' -or $evImgPath -match '(?i)ScreenConnect') {
                 if ($slot.Identifier -and ($evMsg -match [regex]::Escape($slot.Identifier) -or $evSvcName -match [regex]::Escape($slot.Identifier) -or $evImgPath -match [regex]::Escape($slot.Identifier))) { $hit = $true }
                 elseif (-not $slot.Identifier -and $slot.ServiceName -and $evMsg -match [regex]::Escape($slot.ServiceName)) { $hit = $true }
-            } elseif ($slot.Renamed -and $slot.ServiceName -and $evMsg -match ('(?i)Service Name:\s*' + [regex]::Escape([string]$slot.ServiceName) + '\s+Service File Name')) {
+            } elseif ($slot.Renamed -and (($slot.ServiceName -and $evMsg -match ('(?i)Service Name:\s*' + [regex]::Escape([string]$slot.ServiceName) + '\s+Service File Name')) -or ($slot.ServiceDisplayName -and $evMsg -match ('(?i)Service Name:\s*' + [regex]::Escape([string]$slot.ServiceDisplayName) + '\s+Service File Name')))) {
                 $hit = $true
             }
             if ($hit) {
@@ -1892,10 +1911,10 @@ function Invoke-ScreenConnectModule {
     # A renamed copy's install event does not say ScreenConnect, but its
     # service file name carries the launch string (SCKit installed one as
     # "Windows Update Agent (<id>)"), so those events count too.
-    $liveServiceNames = @($instances.Values | ForEach-Object { $_.ServiceName } | Where-Object { $_ })
-    for ($ei = 0; $ei -lt @($Events).Count; $ei++) {
+    $liveServiceNames = @($instances.Values | ForEach-Object { @($_.ServiceName, $_.ServiceDisplayName) } | Where-Object { $_ } | Select-Object -Unique)
+    for ($ei = 0; $ei -lt $eventList.Count; $ei++) {
         if ($linkedEventIndices.ContainsKey($ei)) { continue }
-        $e = @($Events)[$ei]
+        $e = $eventList[$ei]
         $evSvcName = if ($e.PSObject.Properties['ServiceName']) { [string]$e.ServiceName } else { '' }
         $evImgPath = if ($e.PSObject.Properties['ImagePath']) { [string]$e.ImagePath } else { '' }
         $evMsg     = if ($e.PSObject.Properties['Message']) { [string]$e.Message } else { '' }
@@ -2054,6 +2073,7 @@ function Find-ScBinaryMetadataEvidence {
 
     # path (lower) -> @{ Path; Sources; Identities }
     $targets = [ordered]@{}
+    $targetState = @{ Truncated = $false }
     function Add-ExeTarget {
         param([string]$ExePath, [string]$Source, [string]$Identity)
         if ([string]::IsNullOrWhiteSpace($ExePath)) { return }
@@ -2061,7 +2081,7 @@ function Find-ScBinaryMetadataEvidence {
         $k = $ExePath.ToLowerInvariant()
         if ($knownPaths.ContainsKey($k)) { return }
         if (-not $targets.Contains($k)) {
-            if ($targets.Count -ge $MaxPaths) { return }
+            if ($targets.Count -ge $MaxPaths) { $targetState.Truncated = $true; return }
             $targets[$k] = @{ Path = $ExePath; Sources = (New-Object System.Collections.ArrayList); Identities = (New-Object System.Collections.ArrayList) }
         }
         if ($targets[$k].Sources -notcontains $Source) { [void]$targets[$k].Sources.Add($Source) }
@@ -2082,8 +2102,7 @@ function Find-ScBinaryMetadataEvidence {
     }
 
     $examined = 0
-    $skippedCloud = 0
-    $truncated = $false
+    $truncated = $targetState.Truncated
     foreach ($k in @($targets.Keys)) {
         if ($sw.Elapsed.TotalSeconds -ge $BudgetSeconds -or $findings.Count -ge $MaxFindings) { $truncated = $true; break }
         $t = $targets[$k]
@@ -2091,7 +2110,7 @@ function Find-ScBinaryMetadataEvidence {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
         $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
         if (-not $item) { continue }
-        if (-not (Test-ScLocalFileAvailable -Item $item)) { $skippedCloud++; continue }
+        if (-not (Test-ScLocalFileAvailable -Item $item)) { continue }
         $examined++
         $matchedBy = New-Object System.Collections.ArrayList
         $origName = ''; $intName = ''; $prodName = ''; $fileDesc = ''; $company = ''
@@ -2178,23 +2197,26 @@ function Get-ScApplicationActivity {
 
     $seenRecords = @{}
     $examined = 0
-    $truncated = $false
-    $oldest = $null
-    $newest = $null
+    $state = @{ Oldest = $null; Newest = $null; Truncated = $false }
+
+    function Update-AppWindow {
+        param($Ev)
+        if ($Ev.TimeCreated) {
+            $dt = $Ev.TimeCreated.ToUniversalTime()
+            if ($null -eq $state.Oldest -or $dt -lt $state.Oldest) { $state.Oldest = $dt }
+            if ($null -eq $state.Newest -or $dt -gt $state.Newest) { $state.Newest = $dt }
+            return $dt.ToString('yyyy-MM-dd HH:mm:ss')
+        }
+        return $null
+    }
 
     function Add-AppEvent {
         param($Ev)
-        if ($events.Count -ge $MaxTotalEvents) { $script:appTrunc = $true; return }
         $rid = $null; try { $rid = $Ev.RecordId } catch { }
         if ($null -ne $rid -and $seenRecords.ContainsKey([string]$rid)) { return }
+        if ($events.Count -ge $MaxTotalEvents) { $state.Truncated = $true; return }
         if ($null -ne $rid) { $seenRecords[[string]$rid] = $true }
-        $tUtc = $null
-        if ($Ev.TimeCreated) {
-            $dt = $Ev.TimeCreated.ToUniversalTime()
-            if ($null -eq $oldest -or $dt -lt $oldest) { $oldest = $dt }
-            if ($null -eq $newest -or $dt -gt $newest) { $newest = $dt }
-            $tUtc = $dt.ToString('yyyy-MM-dd HH:mm:ss')
-        }
+        $tUtc = Update-AppWindow -Ev $Ev
         $msg = ''
         try { $msg = ([string]$Ev.Message -replace '\s+', ' ').Trim() } catch { }
         if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
@@ -2216,14 +2238,13 @@ function Get-ScApplicationActivity {
         })
     }
 
-    $script:appTrunc = $false
     foreach ($prov in @($providers)) {
-        $escaped = $prov.Replace("'", "&apos;")
+        $escaped = $prov.Replace('&', '&amp;').Replace("'", "&apos;")
         $xpath = "*[System[Provider[@Name='$escaped']]]"
         try {
             $raw = @(Get-WinEvent -LogName 'Application' -FilterXPath $xpath -MaxEvents ($MaxEventsPerProvider + 1) -ErrorAction Stop)
             if ($raw.Count -gt $MaxEventsPerProvider) {
-                $truncated = $true
+                $state.Truncated = $true
                 $raw = @($raw | Select-Object -First $MaxEventsPerProvider)
             }
             $examined += $raw.Count
@@ -2240,11 +2261,12 @@ function Get-ScApplicationActivity {
         $fbXpath = "*[System[(EventID=100 or EventID=101 or EventID=200 or EventID=201)]]"
         $fb = @(Get-WinEvent -LogName 'Application' -FilterXPath $fbXpath -MaxEvents ($MaxEventsPerProvider + 1) -ErrorAction Stop)
         if ($fb.Count -gt $MaxEventsPerProvider) {
-            $truncated = $true
+            $state.Truncated = $true
             $fb = @($fb | Select-Object -First $MaxEventsPerProvider)
         }
         $examined += $fb.Count
         foreach ($ev in $fb) {
+            [void](Update-AppWindow -Ev $ev)
             if ([string]$ev.ProviderName -match '(?i)ScreenConnect') { Add-AppEvent -Ev $ev }
         }
     } catch {
@@ -2253,15 +2275,15 @@ function Get-ScApplicationActivity {
         }
     }
 
-    if ($script:appTrunc) { $truncated = $true }
+    $truncated = [bool]$state.Truncated
     $status = if ($errors.Count -gt 0 -and $examined -eq 0) { 'Unavailable' } elseif ($truncated -or $errors.Count -gt 0) { 'Partial' } else { 'Complete' }
     $cov = [PSCustomObject]@{
         Collector          = 'EventLog:Application/ScreenConnect'
         Status             = $status
         Limit              = $MaxEventsPerProvider
         EventsRead         = $examined
-        OldestEventReadUtc = if ($oldest) { $oldest.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
-        NewestEventReadUtc = if ($newest) { $newest.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+        OldestEventReadUtc = if ($state.Oldest) { $state.Oldest.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+        NewestEventReadUtc = if ($state.Newest) { $state.Newest.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
         Truncated          = $truncated
         Error              = if ($errors.Count -gt 0) { ($errors -join '; ') } else { $null }
     }
@@ -2277,12 +2299,17 @@ function Find-ScSupportArtifacts {
     #>
     param(
         $Profiles = $null,
+        [string[]]$ExcludePaths = @(),
         [int]$MaxEntriesPerRoot = 10000,
         [int]$BudgetSeconds = 60,
         [int]$MaxFindings = 200
     )
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $findings = New-Object System.Collections.ArrayList
+    $excludeSet = @{}
+    foreach ($ep in @($ExcludePaths)) {
+        if ($ep) { $excludeSet[([string]$ep).ToLowerInvariant()] = $true }
+    }
     if ($null -eq $Profiles) {
         if ($null -eq $script:UserProfileCache) { $script:UserProfileCache = @(Get-UserProfileRoots) }
         $Profiles = $script:UserProfileCache
@@ -2302,17 +2329,18 @@ function Find-ScSupportArtifacts {
         [void]$roots.Add([PSCustomObject]@{ Path = $full; Owner = $Owner; Scope = $Scope; MaxDepth = $Depth })
     }
 
+    # Scan system Temp roots first so a huge user Temp cannot starve SYSTEM one-shots.
+    $winDir = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
+    Add-Root -Path (Join-Path $winDir 'Temp') -Owner 'SYSTEM' -Scope 'WindowsTemp' -Depth 4
+    Add-Root -Path (Join-Path $winDir 'SystemTemp') -Owner 'SYSTEM' -Scope 'SystemTemp' -Depth 4
+    Add-Root -Path (Join-Path $winDir 'System32\config\systemprofile\AppData\Local\Temp') -Owner 'SYSTEM' -Scope 'SystemProfileTemp' -Depth 4
+    Add-Root -Path (Join-Path $winDir 'SysWOW64\config\systemprofile\AppData\Local\Temp') -Owner 'SYSTEM' -Scope 'SystemProfileTemp' -Depth 4
     foreach ($p in @($Profiles)) {
         if ($p.LocalAppData) {
             Add-Root -Path (Join-Path $p.LocalAppData 'Apps\2.0') -Owner $p.Name -Scope 'ClickOnce' -Depth 8
             Add-Root -Path (Join-Path $p.LocalAppData 'Temp') -Owner $p.Name -Scope 'UserTemp' -Depth 4
         }
     }
-    $winDir = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
-    Add-Root -Path (Join-Path $winDir 'Temp') -Owner 'SYSTEM' -Scope 'WindowsTemp' -Depth 4
-    Add-Root -Path (Join-Path $winDir 'SystemTemp') -Owner 'SYSTEM' -Scope 'SystemTemp' -Depth 4
-    Add-Root -Path (Join-Path $winDir 'System32\config\systemprofile\AppData\Local\Temp') -Owner 'SYSTEM' -Scope 'SystemProfileTemp' -Depth 4
-    Add-Root -Path (Join-Path $winDir 'SysWOW64\config\systemprofile\AppData\Local\Temp') -Owner 'SYSTEM' -Scope 'SystemProfileTemp' -Depth 4
 
     $examined = 0
     $truncated = $false
@@ -2336,15 +2364,16 @@ function Find-ScSupportArtifacts {
                     if ($next.Depth -lt $r.MaxDepth) { $queue.Enqueue([PSCustomObject]@{ Dir = $child.FullName; Depth = ($next.Depth + 1) }) }
                     continue
                 }
+                if ($excludeSet.ContainsKey($child.FullName.ToLowerInvariant())) { continue }
                 $leaf = $child.Name
                 $matched = $false; $matchedBy = ''; $reason = ''; $relayHost = $null
-                if ($leaf -ieq 'ScreenConnect.WindowsClient.exe') {
+                if ($leaf -ieq 'ScreenConnect.WindowsClient.exe' -or ($r.Scope -ne 'ClickOnce' -and $leaf -ieq 'ScreenConnect.ClientService.exe')) {
                     $matched = $true
-                    $matchedBy = 'WindowsClient executable'
+                    $matchedBy = if ($leaf -ieq 'ScreenConnect.ClientService.exe') { 'ClientService executable in Temp' } else { 'WindowsClient executable' }
                     $reason = if ($r.Scope -eq 'ClickOnce') {
                         'ClickOnce ScreenConnect client (can be a one-shot Support session or a technician Host client)'
                     } else {
-                        'ScreenConnect WindowsClient found in Temp folder'
+                        'ScreenConnect executable found in Temp folder'
                     }
                 } elseif ($leaf -match '(?i)\.(application|appref-ms)$') {
                     $nameHit = ($leaf -match '(?i)ScreenConnect|ConnectWise')
@@ -2427,6 +2456,7 @@ function Get-ScRegistryServiceFallback {
     $cimEmpty = ($cimSet.Count -eq 0)
     $svcRoot = 'HKLM:\SYSTEM\CurrentControlSet\Services'
     $examined = 0
+    $truncated = $false
     $errMsg = $null
     try {
         foreach ($k in @(Get-ChildItem -LiteralPath $svcRoot -ErrorAction Stop)) {
@@ -2445,14 +2475,15 @@ function Get-ScRegistryServiceFallback {
             if (-not $isWin32 -and -not $hitName) { continue }
             $exe = Get-LaunchExePath -Text $img
             [void]$extraServices.Add([PSCustomObject]@{ Name = $name; DisplayName = $disp; ImagePath = $img; ExePath = $exe; Type = $typeVal })
-            if ($hitName -and $findings.Count -lt $MaxFindings) {
+            if ($hitName) {
+                if ($findings.Count -ge $MaxFindings) { $truncated = $true; continue }
                 [void]$findings.Add([PSCustomObject]@{
                     Kind      = 'RegistryService'
                     Source    = 'RegistryServices'
                     Identity  = $name
                     Path      = $exe
                     MatchedBy = @($hitName)
-                    Reason    = if ($cimEmpty) { 'Found in registry while CIM service inventory was empty' } else { 'Win32 service present in registry but absent from CIM Win32_Service' }
+                    Reason    = if ($cimEmpty) { 'Found in registry while CIM service inventory was empty' } elseif ($isWin32) { 'Win32 service present in registry but absent from CIM Win32_Service' } else { 'Registry service key matches ScreenConnect but was absent from CIM Win32_Service' }
                     ImagePath = if ($img.Length -gt 400) { $img.Substring(0, 400) + '...' } else { $img }
                 })
             }
@@ -2461,12 +2492,12 @@ function Get-ScRegistryServiceFallback {
 
     $cov = [PSCustomObject]@{
         Collector          = 'RegistryServiceFallback'
-        Status             = if ($errMsg) { 'Unavailable' } else { 'Complete' }
-        Limit              = $null
+        Status             = if ($errMsg) { 'Unavailable' } elseif ($truncated) { 'Partial' } else { 'Complete' }
+        Limit              = $MaxFindings
         EventsRead         = $examined
         OldestEventReadUtc = $null
         NewestEventReadUtc = $null
-        Truncated          = $false
+        Truncated          = $truncated
         Error              = $errMsg
     }
     return [PSCustomObject]@{ Findings = @($findings.ToArray()); ExtraServices = @($extraServices.ToArray()); Coverage = $cov }
@@ -2479,21 +2510,35 @@ function Find-ScPersistenceAndUninstallReview {
         (InstallLocation, UninstallString, DisplayIcon, Publisher) not already
         captured by Step 3. Review-only.
     #>
-    param($UninstallEntries, $Instances, [int]$MaxFindings = 200)
+    param($UninstallEntries, $Instances, [string]$ToolDir = $PSScriptRoot, [int]$MaxFindings = 200)
     $findings = New-Object System.Collections.ArrayList
     $errors = New-Object System.Collections.ArrayList
+    $examined = 0
+    $truncated = $false
     $knownUninstallKeys = @{}
     foreach ($inst in @($Instances)) {
         if ($inst.UninstallRegistryKey) { $knownUninstallKeys[([string]$inst.UninstallRegistryKey).ToLowerInvariant()] = $true }
     }
 
-    # 1. Scheduled tasks
+    # 1. Scheduled tasks (skip this tool's own SCCleanup-Resume-* tasks and ToolDir)
     try {
         foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
-            if ($findings.Count -ge $MaxFindings) { break }
-            $acts = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | '
+            $examined++
+            if ([string]$t.TaskName -like 'SCCleanup-Resume-*') { continue }
+            $actParts = New-Object System.Collections.ArrayList
+            foreach ($a in @($t.Actions)) {
+                if ($null -eq $a) { continue }
+                $ex = if ($a.PSObject.Properties['Execute']) { [string]$a.Execute } else { '' }
+                $ar = if ($a.PSObject.Properties['Arguments']) { [string]$a.Arguments } else { '' }
+                $combined = ("$ex $ar").Trim()
+                if ($combined) { [void]$actParts.Add($combined) }
+            }
+            $acts = ($actParts.ToArray()) -join ' | '
+            if ($ToolDir -and $acts.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+            if ($acts -match '(?i)remove-screenconnect\.ps1|sc-cleanup\.ps1|detect-remote-access\.ps1') { continue }
             $hit = Test-ScArtifactText -Text ("$($t.TaskName) $($t.TaskPath) $acts")
             if ($hit) {
+                if ($findings.Count -ge $MaxFindings) { $truncated = $true; break }
                 $detail = if ($acts.Length -gt 400) { $acts.Substring(0, 400) + '...' } else { $acts }
                 [void]$findings.Add([PSCustomObject]@{
                     Kind      = 'Persistence'
@@ -2520,16 +2565,21 @@ function Find-ScPersistenceAndUninstallReview {
             $runKeys += "Registry::HKEY_USERS\$h\Software\Microsoft\Windows\CurrentVersion\RunOnce"
         }
     } catch { [void]$errors.Add("user hives: $($_.Exception.Message)") }
+    $unreadableRuns = 0
     foreach ($rk in $runKeys) {
-        if ($findings.Count -ge $MaxFindings) { break }
-        try { if (-not (Test-Path -LiteralPath $rk)) { continue } } catch { continue }
+        if ($truncated) { break }
+        try { if (-not (Test-Path -LiteralPath $rk)) { continue } } catch { $unreadableRuns++; continue }
+        $key = $null
         try {
             $key = Get-Item -LiteralPath $rk -ErrorAction Stop
             foreach ($vn in @($key.GetValueNames())) {
-                if ($findings.Count -ge $MaxFindings) { break }
+                $examined++
                 $vd = [string]$key.GetValue($vn)
+                if ($ToolDir -and $vd.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+                if ($vd -match '(?i)remove-screenconnect\.ps1|sc-cleanup\.ps1|detect-remote-access\.ps1') { continue }
                 $hit = Test-ScArtifactText -Text "$vn $vd"
                 if ($hit) {
+                    if ($findings.Count -ge $MaxFindings) { $truncated = $true; break }
                     $detail = if ($vd.Length -gt 400) { $vd.Substring(0, 400) + '...' } else { $vd }
                     [void]$findings.Add([PSCustomObject]@{
                         Kind      = 'Persistence'
@@ -2541,12 +2591,14 @@ function Find-ScPersistenceAndUninstallReview {
                     })
                 }
             }
-        } catch { }
+        } catch { $unreadableRuns++ } finally { if ($null -ne $key) { try { $key.Close() } catch { } } }
     }
+    if ($unreadableRuns -gt 0) { [void]$errors.Add("Run keys: $unreadableRuns of $($runKeys.Count) unreadable") }
 
     # 3. Uninstall entries missed by DisplayName-only matching
     foreach ($u in @($UninstallEntries)) {
-        if ($findings.Count -ge $MaxFindings) { break }
+        if ($truncated) { break }
+        $examined++
         if ($u.RegistryKey -and $knownUninstallKeys.ContainsKey(([string]$u.RegistryKey).ToLowerInvariant())) { continue }
         $pub = if ($u.PSObject.Properties['Publisher']) { [string]$u.Publisher } else { '' }
         $loc = if ($u.PSObject.Properties['InstallLocation']) { [string]$u.InstallLocation } else { '' }
@@ -2556,6 +2608,7 @@ function Find-ScPersistenceAndUninstallReview {
         $hit = Test-ScArtifactText -Text "$loc $ico $uni $quni"
         if (-not $hit -and $pub -match '(?i)ScreenConnect Software') { $hit = 'Publisher: ScreenConnect Software' }
         if ($hit) {
+            if ($findings.Count -ge $MaxFindings) { $truncated = $true; break }
             [void]$findings.Add([PSCustomObject]@{
                 Kind      = 'UninstallMetadata'
                 Source    = 'UninstallRegistry'
@@ -2569,12 +2622,12 @@ function Find-ScPersistenceAndUninstallReview {
 
     $cov = [PSCustomObject]@{
         Collector          = 'PersistenceAndUninstallReview'
-        Status             = if ($errors.Count -gt 0) { 'Partial' } else { 'Complete' }
+        Status             = if ($errors.Count -gt 0 -or $truncated) { 'Partial' } else { 'Complete' }
         Limit              = $MaxFindings
-        EventsRead         = $findings.Count
+        EventsRead         = $examined
         OldestEventReadUtc = $null
         NewestEventReadUtc = $null
-        Truncated          = ($findings.Count -ge $MaxFindings)
+        Truncated          = $truncated
         Error              = if ($errors.Count -gt 0) { ($errors -join '; ') } else { $null }
     }
     return [PSCustomObject]@{ Findings = @($findings.ToArray()); Coverage = $cov }
@@ -2592,13 +2645,20 @@ function Get-ScAdditionalActivityEvents {
         [bool]$IsAdmin = $false,
         [string]$ToolDir = $PSScriptRoot,
         [int]$MaxEvents = 3000,
-        [int]$MaxEmitted = 300
+        [int]$MaxEmittedPerQuery = 100
     )
     $events = New-Object System.Collections.ArrayList
     $coverage = New-Object System.Collections.ArrayList
     $matchedSvcNames = @{}
     foreach ($inst in @($Instances)) {
         if ($inst.ServiceName) { $matchedSvcNames[([string]$inst.ServiceName).ToLowerInvariant()] = $true }
+        if ($inst.ServiceDisplayName) { $matchedSvcNames[([string]$inst.ServiceDisplayName).ToLowerInvariant()] = $true }
+    }
+
+    function Format-EvTimeUtc {
+        param($Ev)
+        if ($Ev -and $Ev.TimeCreated) { return $Ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') }
+        return $null
     }
 
     function Run-Query {
@@ -2613,6 +2673,7 @@ function Get-ScAdditionalActivityEvents {
             Truncated          = $false
             Error              = $null
         }
+        $qState = @{ Emitted = 0; Dropped = $false }
         try {
             $raw = @(Get-WinEvent -FilterHashtable $Filter -MaxEvents ($Limit + 1) -ErrorAction Stop)
             if ($raw.Count -gt $Limit) {
@@ -2628,8 +2689,17 @@ function Get-ScAdditionalActivityEvents {
                     if ($null -eq $oldest -or $dt -lt $oldest) { $oldest = $dt }
                     if ($null -eq $newest -or $dt -gt $newest) { $newest = $dt }
                 }
-                if ($events.Count -lt $MaxEmitted) { & $OnEvent $ev }
+                $emittedObj = & $OnEvent $ev
+                if ($null -ne $emittedObj) {
+                    if ($qState.Emitted -lt $MaxEmittedPerQuery) {
+                        [void]$events.Add($emittedObj)
+                        $qState.Emitted++
+                    } else {
+                        $qState.Dropped = $true
+                    }
+                }
             }
+            if ($qState.Dropped) { $cov.Truncated = $true; $cov.Status = 'Partial' }
             if ($oldest) { $cov.OldestEventReadUtc = $oldest.ToString('yyyy-MM-dd HH:mm:ss') }
             if ($newest) { $cov.NewestEventReadUtc = $newest.ToString('yyyy-MM-dd HH:mm:ss') }
         } catch {
@@ -2641,19 +2711,32 @@ function Get-ScAdditionalActivityEvents {
         [void]$coverage.Add($cov)
     }
 
-    # 1. System 7040 (start-type change, filtered to ScreenConnect / matched services)
+    # 1. System 7040 (start-type change; Properties[0] is DisplayName, Properties[3] is SCM key name)
     Run-Query -Collector 'EventLog:System/7040' -Filter @{ LogName = 'System'; Id = 7040 } -Limit $MaxEvents -OnEvent {
         param($ev)
-        $svc = ''; try { if (@($ev.Properties).Count -ge 1) { $svc = [string]$ev.Properties[0].Value } } catch { }
-        $msg = ''; try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
-        if (($svc -and ($matchedSvcNames.ContainsKey($svc.ToLowerInvariant()) -or $svc -match '(?i)ScreenConnect')) -or ($msg -match '(?i)ScreenConnect')) {
-            if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
-            [void]$events.Add([PSCustomObject]@{
-                LogName = 'System'; Provider = [string]$ev.ProviderName; EventId = 7040; RecordId = $ev.RecordId
-                TimeUtc = $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
-                Activity = 'ServiceStartTypeChanged'; ServiceName = $svc; Account = $null; Detail = $msg
-            })
+        $disp = ''; $keyName = ''
+        try {
+            $pr = @($ev.Properties)
+            if ($pr.Count -ge 1) { $disp = [string]$pr[0].Value }
+            if ($pr.Count -ge 4) { $keyName = [string]$pr[3].Value }
+        } catch { }
+        $isHit = ($disp -and ($matchedSvcNames.ContainsKey($disp.ToLowerInvariant()) -or $disp -match '(?i)ScreenConnect')) -or
+                 ($keyName -and ($matchedSvcNames.ContainsKey($keyName.ToLowerInvariant()) -or $keyName -match '(?i)ScreenConnect'))
+        $msg = ''
+        if (-not $isHit) {
+            try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
+            $isHit = ($msg -match '(?i)ScreenConnect')
         }
+        if ($isHit) {
+            if (-not $msg) { try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { } }
+            if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
+            return [PSCustomObject]@{
+                LogName = 'System'; Provider = [string]$ev.ProviderName; EventId = 7040; RecordId = $ev.RecordId
+                TimeUtc = (Format-EvTimeUtc -Ev $ev)
+                Activity = 'ServiceStartTypeChanged'; ServiceName = $(if ($keyName) { $keyName } else { $disp }); Account = $null; Detail = $msg
+            }
+        }
+        return $null
     }
 
     # 2. Security 4697 (service install with account/SID; gated on admin)
@@ -2665,7 +2748,6 @@ function Get-ScAdditionalActivityEvents {
     } else {
         Run-Query -Collector 'EventLog:Security/4697' -Filter @{ LogName = 'Security'; Id = 4697 } -Limit $MaxEvents -OnEvent {
             param($ev)
-            $msg = ''; try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
             $svc = ''; $img = ''; $acct = ''
             try {
                 $pr = @($ev.Properties)
@@ -2675,15 +2757,17 @@ function Get-ScAdditionalActivityEvents {
                     $img  = [string]$pr[5].Value
                 }
             } catch { }
+            $msg = ''; try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
             $hit = ($svc -and $matchedSvcNames.ContainsKey($svc.ToLowerInvariant())) -or (Test-ScArtifactText -Text "$svc $img $msg")
             if ($hit) {
                 if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
-                [void]$events.Add([PSCustomObject]@{
+                return [PSCustomObject]@{
                     LogName = 'Security'; Provider = [string]$ev.ProviderName; EventId = 4697; RecordId = $ev.RecordId
-                    TimeUtc = $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+                    TimeUtc = (Format-EvTimeUtc -Ev $ev)
                     Activity = 'ServiceInstalledSecurity'; ServiceName = $svc; Account = $acct; Detail = $msg
-                })
+                }
             }
+            return $null
         }
     }
 
@@ -2693,29 +2777,31 @@ function Get-ScAdditionalActivityEvents {
         $msg = ''; try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
         if ($msg -match '(?i)ScreenConnect|ConnectWise[ ._-]*Control|UpdateConnect[ ._-]*ClientSetup') {
             if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
-            [void]$events.Add([PSCustomObject]@{
+            return [PSCustomObject]@{
                 LogName = 'Application'; Provider = 'MsiInstaller'; EventId = [int]$ev.Id; RecordId = $ev.RecordId
-                TimeUtc = $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+                TimeUtc = (Format-EvTimeUtc -Ev $ev)
                 Activity = 'MsiUninstall'; ServiceName = $null; Account = $null; Detail = $msg
-            })
+            }
         }
+        return $null
     }
 
     # 4. Windows PowerShell 400 (capped at 1000, skipping own PID and tool folder)
     Run-Query -Collector 'EventLog:WindowsPowerShell/400' -Filter @{ LogName = 'Windows PowerShell'; Id = 400 } -Limit 1000 -OnEvent {
         param($ev)
-        try { if ([int]$ev.ProcessId -eq $PID) { return } } catch { }
+        try { if ([int]$ev.ProcessId -eq $PID) { return $null } } catch { }
         $msg = ''; try { $msg = ([string]$ev.Message -replace '\s+', ' ').Trim() } catch { }
-        if ($ToolDir -and $msg.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
-        if ($msg -match '(?i)screenconnect-cleanup|detect-remote-access\.ps1|sc-cleanup\.ps1|remove-screenconnect\.ps1') { return }
+        if ($ToolDir -and $msg.IndexOf($ToolDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $null }
+        if ($msg -match '(?i)screenconnect-cleanup|detect-remote-access\.ps1|sc-cleanup\.ps1|remove-screenconnect\.ps1') { return $null }
         if (Test-ScArtifactText -Text $msg) {
             if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '...' }
-            [void]$events.Add([PSCustomObject]@{
+            return [PSCustomObject]@{
                 LogName = 'Windows PowerShell'; Provider = [string]$ev.ProviderName; EventId = 400; RecordId = $ev.RecordId
-                TimeUtc = $ev.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+                TimeUtc = (Format-EvTimeUtc -Ev $ev)
                 Activity = 'PowerShellHostStart'; ServiceName = $null; Account = $null; Detail = $msg
-            })
+            }
         }
+        return $null
     }
 
     return [PSCustomObject]@{ Events = @($events.ToArray()); Coverage = @($coverage.ToArray()) }
@@ -2937,7 +3023,8 @@ try {
         }
 
         try {
-            $supRes = Find-ScSupportArtifacts
+            $knownInstPaths = @($scResult.InstallerFiles | ForEach-Object { [string]$_.Path } | Where-Object { $_ })
+            $supRes = Find-ScSupportArtifacts -ExcludePaths $knownInstPaths
             foreach ($sf in @($supRes.Findings)) { [void]$reviewFindings.Add($sf) }
             if ($supRes.Coverage) { [void]$scanCoverage.Add($supRes.Coverage) }
             Write-Log ("  ClickOnce / Support hits:     {0}" -f @($supRes.Findings).Count) "Gray"
@@ -2946,7 +3033,7 @@ try {
         }
 
         try {
-            $persRes = Find-ScPersistenceAndUninstallReview -UninstallEntries $uninstall -Instances $scResult.Instances
+            $persRes = Find-ScPersistenceAndUninstallReview -UninstallEntries $uninstall -Instances $scResult.Instances -ToolDir $PSScriptRoot
             foreach ($pf in @($persRes.Findings)) { [void]$reviewFindings.Add($pf) }
             if ($persRes.Coverage) { [void]$scanCoverage.Add($persRes.Coverage) }
             Write-Log ("  persistence/uninstall hits:   {0}" -f @($persRes.Findings).Count) "Gray"
@@ -2963,8 +3050,9 @@ try {
             Write-Log "  ! Additional event log scan failed: $($_.Exception.Message)" "Yellow"
         }
 
+        $sortedActivity = @($activityEvents.ToArray() | Sort-Object -Property TimeUtc -Descending)
         $scResult | Add-Member -NotePropertyName ReviewFindings -NotePropertyValue @($reviewFindings.ToArray()) -Force
-        $scResult | Add-Member -NotePropertyName ActivityEvents -NotePropertyValue @($activityEvents.ToArray()) -Force
+        $scResult | Add-Member -NotePropertyName ActivityEvents -NotePropertyValue $sortedActivity -Force
         $scResult | Add-Member -NotePropertyName ScanCoverage   -NotePropertyValue @($scanCoverage.ToArray())   -Force
     }
 

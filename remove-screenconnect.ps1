@@ -2054,7 +2054,7 @@ function Test-ScLocalFileAvailable {
     # point or cloud-only placeholder (OneDrive Offline 0x1000, RecallOnOpen
     # 0x40000, RecallOnDataAccess 0x400000). Uses integer bitmasks for .NET
     # Framework 4.x / PS 5.1 compatibility.
-    param([Parameter(Mandatory = $true)]$Item)
+    param([Parameter(Mandatory = $true)][AllowNull()]$Item)
     if ($null -eq $Item) { return $false }
     $attrInt = [int]$Item.Attributes
     if (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }

@@ -18,12 +18,13 @@ if (@($errors).Count) { throw "detect-remote-access.ps1 does not parse: $($error
 $fnNames = @(
     'Test-AnyLike', 'Get-ScIdentifier', 'Get-ScHexIds', 'Test-ScHostInList',
     'Get-ScParamCandidate', 'Get-ScParameterPair', 'ConvertFrom-ScParamBlob',
-    'Test-ScLaunchString', 'Get-ScParamBlobRank', 'Find-ScParamBlob', 'Get-LaunchExePath',
+    'Test-ScLaunchBlob', 'Test-ScLaunchString', 'Get-ScParamBlobRank', 'Find-ScParamBlob', 'Get-LaunchExePath',
     'Get-Sha256Hex', 'Get-ConnectionsForPids', 'Get-FileFacts',
     'Test-ScLocalFileAvailable', 'Get-ScInstallerProductName', 'Test-ScInstallerFile',
     'Find-ScInstallerFiles', 'Get-ScZoneIdentifier', 'Get-ServiceInstallEvents',
     'Get-ScIndicators', 'Get-ScInstanceWarnings', 'Invoke-ScreenConnectModule',
-    'Test-ScArtifactText', 'Find-ScBinaryMetadataEvidence'
+    'Test-ScArtifactText', 'Find-ScBinaryMetadataEvidence',
+    'Get-ScApplicationActivity', 'Find-ScSupportArtifacts', 'Get-ScAdditionalActivityEvents'
 )
 foreach ($name in $fnNames) {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }.GetNewClosure(), $true)
@@ -58,9 +59,9 @@ $pairs = @(Get-ScParameterPair -Blob $blob)
 $cVals = @($pairs | Where-Object { $_.Key -eq 'c' -and $_.Value } | ForEach-Object { $_.Value })
 Check 'all repeated non-empty c= values including spaces and parens are preserved' ($cVals.Count -eq 2 -and $cVals[0] -eq 'Exploited42' -and $cVals[1] -eq 'Site (East)')
 
-$decoyPlusReal = 'http://decoy.example/path?aa=11111111111111111111&bb=22222222222222222222&cc=33333333333333333333&dd=44444444444444444444 "?e=Support&h=real.relay.net&s=' + $guid + '"'
+$decoyPlusReal = 'http://decoy.example/path?h=decoy.example&aa=11111111111111111111&bb=22222222222222222222&cc=33333333333333333333 "?e=Access&c=Site (East)&h=real.relay.net&s=' + $guid + '"'
 $picked = Find-ScParamBlob -Text $decoyPlusReal
-Check 'strict launch string beats longer generic decoy' ($picked -match 'real\.relay\.net')
+Check 'strict launch string with spaces/parens before h=/s= beats longer rank-2 decoy' ($picked -match 'real\.relay\.net')
 
 $unquoted7045 = "Service Name: Foo Service File Name: C:\x\a.exe ?e=Access&h=relay.net&s=$guid Service Type: user mode service"
 $b7045 = Test-ScLaunchString -Text $unquoted7045
@@ -76,6 +77,7 @@ try {
     $exePath = Join-Path $renamedDir 'updhelper.exe'
     [IO.File]::WriteAllBytes($exePath, [Text.Encoding]::ASCII.GetBytes('MZ test'))
     [IO.File]::WriteAllText((Join-Path $renamedDir 'updhelper.exe.config'), '<configuration><appSettings><add key="x" value="?e=Access&amp;h=cfg.relay.net&amp;s=' + $guid + '&amp;c=Exploited7&amp;c=" /></appSettings></configuration>')
+    [IO.File]::WriteAllText((Join-Path $renamedDir 'unrelated.config'), '<configuration><connectionStrings><add name="db" connectionString="secret" /></connectionStrings></configuration>')
     [IO.File]::WriteAllBytes((Join-Path $renamedDir 'ScreenConnect.Core.dll'), [Text.Encoding]::ASCII.GetBytes('MZ dll'))
 
     $svc = [pscustomobject]@{
@@ -84,17 +86,18 @@ try {
         State = 'Running'; StartMode = 'Auto'; StartName = 'LocalSystem'; ProcessId = 0; Description = ''
     }
     $target = @{ servicePatterns = @('ScreenConnect*'); pathPatterns = @(); uninstallPatterns = @(); processPatterns = @('ScreenConnect.*') }
+    # Real Windows Event 7045 logs DisplayName in Properties[0] (ServiceName).
     $ev7045 = [pscustomobject]@{
-        TimeUtc = '2026-12-01 10:00:00'; RecordId = 42; ServiceName = 'WinUpdateHelper'
+        TimeUtc = '2026-12-01 10:00:00'; RecordId = 42; ServiceName = 'Windows Update Helper'
         ImagePath = $svc.PathName; ServiceType = 'user mode service'; StartType = 'auto start'
         AccountName = 'LocalSystem'; Message = 'Localized non-English message'
     }
     $mod = Invoke-ScreenConnectModule -Services @($svc) -Processes @() -UninstallEntries @() -Events @($ev7045) -Target $target -RawDir $rawDir
     $inst = @($mod.Instances)[0]
     Check 'renamed service keeps InstallDir empty' (-not $inst.InstallDir)
-    Check 'renamed service sets EvidenceDir and captures config file' ($inst.EvidenceDir -eq $renamedDir -and @($inst.ConfigFiles).Count -eq 1 -and @($mod.RawFilesSaved).Count -eq 1)
+    Check 'renamed service sets EvidenceDir and captures only exe/SC config (skips unrelated.config)' ($inst.EvidenceDir -eq $renamedDir -and @($inst.ConfigFiles).Count -eq 1 -and @($inst.ConfigFiles)[0].Name -eq 'updhelper.exe.config' -and @($mod.RawFilesSaved).Count -eq 1)
     Check 'repeated c= maps into CustomProperties and CustomPropertyValues' ($inst.CustomProperties['Custom1'] -eq 'Exploited9' -and ($inst.CustomPropertyValues -contains 'Exploited9') -and -not $inst.UnknownParams.Contains('c'))
-    Check 'localized 7045 links to renamed service via ServiceName and stays out of Historical' (@($inst.ServiceInstallEvents).Count -eq 1 -and @($mod.Historical).Count -eq 0)
+    Check 'localized 7045 with DisplayName links to renamed service and stays out of Historical' (@($inst.ServiceInstallEvents).Count -eq 1 -and @($mod.Historical).Count -eq 0)
 
     # 3. Get-ServiceInstallEvents structured Properties + truncation coverage
     function Get-WinEvent {
@@ -171,6 +174,50 @@ try {
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $fJson -Encoding UTF8
     $view = Get-GuiFindingsView -Path $fJson
     Check 'GUI moves Renamed instances out of selectable Instances into ManualReviewInstances' (@($view.Instances).Count -eq 0 -and @($view.ManualReviewInstances).Count -eq 1 -and $view.ReviewFindingsCount -eq 1)
+
+    # 7. Test-ScLocalFileAvailable handles $null without throwing
+    Check 'Test-ScLocalFileAvailable accepts $null and returns $false' ((Test-ScLocalFileAvailable -Item $null) -eq $false)
+
+    # 8. Get-ScZoneIdentifier parses real Zone.Identifier ADS with = in HostUrl
+    $adsFile = Join-Path $tmp 'downloaded.exe'
+    [IO.File]::WriteAllBytes($adsFile, [Text.Encoding]::ASCII.GetBytes('MZ ads'))
+    Set-Content -LiteralPath $adsFile -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://relay.example/Bin/Setup.exe?e=Access&h=relay.example`r`nReferrerUrl=https://portal.example/" -Encoding ASCII
+    $zi = Get-ScZoneIdentifier -Path $adsFile
+    Check 'Get-ScZoneIdentifier reads ZoneId and HostUrl with = signs' ($zi.ZoneId -eq '3' -and $zi.HostUrl -eq 'https://relay.example/Bin/Setup.exe?e=Access&h=relay.example')
+
+    # 9. Get-ScApplicationActivity preserves Oldest/Newest coverage timestamps
+    function Get-WinEvent {
+        param([string]$LogName, [string]$FilterXPath, [hashtable]$FilterHashtable, [int]$MaxEvents, $ErrorAction)
+        if ($FilterXPath) {
+            return @([pscustomobject]@{
+                RecordId = 9001; Id = 100; ProviderName = 'ScreenConnect Client (abcd)'
+                TimeCreated = (Get-Date '2026-12-05T08:30:00Z'); Message = 'Connected to relay'
+            })
+        }
+        if ($FilterHashtable -and $FilterHashtable.Id -eq 7040) {
+            return @([pscustomobject]@{
+                RecordId = 7001; Id = 7040; ProviderName = 'Service Control Manager'
+                TimeCreated = $null; Message = 'start type changed'
+                Properties = @(
+                    [pscustomobject]@{ Value = 'Different Display Name' },
+                    [pscustomobject]@{ Value = 'auto start' },
+                    [pscustomobject]@{ Value = 'disabled' },
+                    [pscustomobject]@{ Value = 'WinUpdateHelper' }
+                )
+            })
+        }
+        return @()
+    }
+    $appOut = Get-ScApplicationActivity -MaxEventsPerProvider 10
+    Check 'Get-ScApplicationActivity populates OldestEventReadUtc and NewestEventReadUtc' ($appOut.Coverage.OldestEventReadUtc -eq '2026-12-05 08:30:00' -and $appOut.Coverage.NewestEventReadUtc -eq '2026-12-05 08:30:00')
+
+    # 10. System 7040 matches via Properties[3] (internal key) and tolerates null TimeCreated
+    $addOut = Get-ScAdditionalActivityEvents -Instances $mod.Instances -IsAdmin $false -MaxEvents 10
+    Check 'System 7040 matches renamed service via Properties[3] and handles null TimeCreated' (@($addOut.Events | Where-Object { $_.EventId -eq 7040 }).Count -eq 1)
+
+    # 11. Invoke-ReviewAndRemove exits 1 (not 0) when a live Renamed instance is present
+    $wrapProc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repoRoot 'Invoke-ReviewAndRemove.ps1'), '-FindingsJson', $fJson, '-WorkDir', (Join-Path $tmp 'wrap')) -Wait -PassThru -NoNewWindow
+    Check 'Invoke-ReviewAndRemove exits 1 when live Renamed copy remains' ($wrapProc.ExitCode -eq 1)
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }

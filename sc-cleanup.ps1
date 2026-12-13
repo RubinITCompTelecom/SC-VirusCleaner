@@ -854,7 +854,7 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $plan | ConvertTo-Json -Depth 12 | Set-Content -Path $planJson -Encoding UTF8 -NoNewline
     $removalCount = $removeInstances.Count + $installerFiles.Count
     Write-StageLog ("Review plan written: " + $planJson + " (" + $removalCount + " removal candidate(s))")
-    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removalCount }
+    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removalCount; RenamedCount = $renamedInstances.Count }
 }
 
 # -----------------------------------------------------------------------------
@@ -894,7 +894,13 @@ $stage4Result = Invoke-Stage -StageId 4 -StageName 'Contain + Remove' -SkipFlag 
     # A partial/failed removal exits 1. That is precisely when the after-snapshot,
     # diff and report matter most, so record it and carry on rather than aborting
     # the pipeline before any of that is produced.
-    if ($rc -ne 0) {
+    $renamedCount = 0
+    if ($stage3Result.Result -and $stage3Result.Result.ContainsKey('RenamedCount')) { $renamedCount = [int]$stage3Result.Result.RenamedCount }
+    if ($renamedCount -gt 0) {
+        if ($rc -eq 0) { $rc = 1 }
+        Write-StageLog ("Removal INCOMPLETE: " + $renamedCount + " renamed ScreenConnect copy(ies) were skipped by automatic removal - remove by hand.") 'Error'
+        Add-Content -Path $MasterLogPath -Value ("Removal: INCOMPLETE (" + $renamedCount + " renamed copy(ies) require manual removal)") -Encoding UTF8
+    } elseif ($rc -ne 0) {
         Write-StageLog ("Removal exited " + $rc + " - continuing to produce manifest/diff/report.") 'Warn'
         Add-Content -Path $MasterLogPath -Value ("Removal: INCOMPLETE (exit " + $rc + ")") -Encoding UTF8
     }

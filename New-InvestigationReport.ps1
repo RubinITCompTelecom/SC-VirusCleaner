@@ -643,14 +643,14 @@ function Build-InstanceHtml {
 }
 
 $scSectionHtml = ''
-$incompleteCoverage = @($scScanCoverage | Where-Object { [string](Get-Prop $_ 'Status') -ne 'Complete' })
+$failedCoverage = @($scScanCoverage | Where-Object { [string](Get-Prop $_ 'Status') -in @('Unavailable', 'Failed') })
 if ($null -eq $scResult) {
     $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='muted'>ScreenConnect was not included as a scan target in this run (see Targets scanned in the Environment section).</p></section>"
 } elseif ($scCount -eq 0) {
-    if ($scReviewFindings.Count -gt 0 -or $incompleteCoverage.Count -gt 0) {
+    if ($scReviewFindings.Count -gt 0 -or $failedCoverage.Count -gt 0) {
         $noteParts = @()
         if ($scReviewFindings.Count -gt 0) { $noteParts += "$($scReviewFindings.Count) review-only finding(s) require manual inspection below" }
-        if ($incompleteCoverage.Count -gt 0) { $noteParts += "$($incompleteCoverage.Count) collector(s) had incomplete or skipped coverage" }
+        if ($failedCoverage.Count -gt 0) { $noteParts += "$($failedCoverage.Count) collector(s) could not be read (see Detection scan coverage)" }
         $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='warn-line'>No standard ScreenConnect instance was detected, but " + (Fmt ($noteParts -join ' and ')) + ".</p></section>"
     } else {
         $scSectionHtml = "<section id='screenconnect'><h2>ScreenConnect instances</h2><p class='ok-line'>None found. No ScreenConnect / ConnectWise Control service, process, install directory, or uninstall entry was detected on this machine.</p></section>"
@@ -748,12 +748,14 @@ if ($scReviewFindings.Count -gt 0) {
 
 if ($scActivityEvents.Count -gt 0) {
     $aeRows = ''
-    foreach ($ae in @($scActivityEvents | Select-Object -First 100)) {
+    $aeShown = @($scActivityEvents | Select-Object -First 100)
+    foreach ($ae in $aeShown) {
         $aeRows += "<tr><td>$(Fmt (Get-Prop $ae 'TimeUtc'))</td><td>$(Fmt (Get-Prop $ae 'LogName'))</td><td>$(Fmt (Get-Prop $ae 'EventId'))</td><td>$(Fmt (Get-Prop $ae 'Activity'))</td><td>$(Fmt (Get-Prop $ae 'Detail'))</td></tr>`n"
     }
+    $aeCapNote = if ($scActivityEvents.Count -gt $aeShown.Count) { " Showing the newest $($aeShown.Count) of $($scActivityEvents.Count) events; see findings.json for the full list." } else { '' }
     $scSectionHtml += @"
 <section id='screenconnect-activity'><h2>ScreenConnect activity events ($($scActivityEvents.Count))</h2>
-<p class='muted'>Client Application log events and related service/MSI/PowerShell activity.</p>
+<p class='muted'>Client Application log events and related service/MSI/PowerShell activity.$aeCapNote</p>
 <div class="table-scroll">
 <table class="data-table">
   <thead><tr><th>Time (UTC)</th><th>Log</th><th>Event ID</th><th>Activity</th><th>Detail</th></tr></thead>
