@@ -2367,6 +2367,20 @@ function Find-ScSupportArtifacts {
         }
     }
 
+    # Drop any exclusion dir that equals or is an ancestor of a scan root so a
+    # binary dropped directly in Windows\Temp or user Temp cannot suppress the
+    # entire scan root.
+    $safeExcludeDirPrefixes = New-Object System.Collections.ArrayList
+    foreach ($dp in @($excludeDirPrefixes)) {
+        $hidesRoot = $false
+        foreach ($r in @($roots)) {
+            $rPrefix = $r.Path.ToLowerInvariant() + '\'
+            if ($rPrefix.StartsWith($dp)) { $hidesRoot = $true; break }
+        }
+        if (-not $hidesRoot) { [void]$safeExcludeDirPrefixes.Add($dp) }
+    }
+    $excludeDirPrefixes = $safeExcludeDirPrefixes
+
     $examined = 0
     $truncated = $false
     foreach ($r in @($roots)) {
@@ -3052,17 +3066,22 @@ try {
         }
 
         try {
-            $knownInstPaths = @($scResult.InstallerFiles | ForEach-Object { [string]$_.Path } | Where-Object { $_ })
+            $knownInstPaths = New-Object System.Collections.ArrayList
+            foreach ($inf in @($scResult.InstallerFiles)) { if ($inf.Path) { [void]$knownInstPaths.Add([string]$inf.Path) } }
             $knownInstDirs = New-Object System.Collections.ArrayList
             foreach ($ci in @($scResult.Instances)) {
                 if ($ci.InstallDir) { [void]$knownInstDirs.Add([string]$ci.InstallDir) }
                 if ($ci.EvidenceDir) { [void]$knownInstDirs.Add([string]$ci.EvidenceDir) }
                 if ($ci.MainExe) {
+                    [void]$knownInstPaths.Add([string]$ci.MainExe)
                     $md = Split-Path -Parent ([string]$ci.MainExe)
                     if ($md) { [void]$knownInstDirs.Add($md) }
                 }
+                foreach ($cp in @($ci.Processes)) {
+                    if ($cp.ExecutablePath) { [void]$knownInstPaths.Add([string]$cp.ExecutablePath) }
+                }
             }
-            $supRes = Find-ScSupportArtifacts -ExcludePaths $knownInstPaths -ExcludeDirs @($knownInstDirs.ToArray())
+            $supRes = Find-ScSupportArtifacts -ExcludePaths @($knownInstPaths.ToArray()) -ExcludeDirs @($knownInstDirs.ToArray())
             foreach ($sf in @($supRes.Findings)) { [void]$reviewFindings.Add($sf) }
             if ($supRes.Coverage) { [void]$scanCoverage.Add($supRes.Coverage) }
             Write-Log ("  ClickOnce / Support hits:     {0}" -f @($supRes.Findings).Count) "Gray"
