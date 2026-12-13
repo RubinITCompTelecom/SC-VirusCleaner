@@ -473,6 +473,16 @@ function Build-InstanceHtml {
         $renamedHtml = "<div class='relay-box relay-missing'><div class='relay-label'>RENAMED COPY</div><div class='relay-value'>Found only by its ScreenConnect launch string</div><div class='relay-sub'>The service, folder or files do not carry the ScreenConnect name, so it was found by the launch string it is started with (session type, relay host, session ID). A renamed copy is a strong sign of an intruder. Automatic removal does not take it: stop and delete the service, end the process and quarantine the executable by hand (paths below).</div></div>"
     }
 
+    # Known-campaign warnings (detector: Get-ScInstanceWarnings). High = a
+    # published indicator matched; Review = worth a look, not proof.
+    $warningsHtml = ''
+    foreach ($wn in @(Get-Items (Get-Prop $inst 'Warnings'))) {
+        $lvl = [string](Get-Prop $wn 'Level')
+        $label = if ($lvl -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK THIS' }
+        $cls = if ($lvl -eq 'High') { 'relay-missing' } else { 'relay-present' }
+        $warningsHtml += "<div class='relay-box $cls'><div class='relay-label'>$label</div><div class='relay-sub'>$(Fmt (Get-Prop $wn 'Text'))</div></div>"
+    }
+
     $relayHtml = ''
     if ([string]::IsNullOrWhiteSpace([string]$relayHost)) {
         $relayHtml = "<div class='relay-box relay-missing'><div class='relay-label'>RELAY HOST</div><div class='relay-value'>NOT DETERMINED</div><div class='relay-sub'>The tool could not extract a relay host for this instance (see Parse problems below, or the raw evidence files). Treat this instance as unverified until the relay host is confirmed manually - this is the field that separates an authorized install from an attacker's.</div></div>"
@@ -604,6 +614,7 @@ function Build-InstanceHtml {
     $cardHtml = @"
 <div class="instance-card">
   <h3>Instance: $(Fmt $title)</h3>
+  $warningsHtml
   $renamedHtml
   $relayHtml
   <div class="key-facts">
@@ -973,6 +984,47 @@ if ($DiffPath -or $diffError) {
 }
 
 # ---------------------------------------------------------------------------
+# Known campaign check (detector CampaignCheck: SCKit / RelayTrap, 2026-11)
+# ---------------------------------------------------------------------------
+
+$campaignSectionHtml = ''
+$campaign = Get-Prop $findings 'CampaignCheck'
+if ($null -ne $campaign) {
+    $cName = Get-Prop $campaign 'Name'
+    $cAsOf = Get-Prop $campaign 'AsOf'
+    $allF = @(Get-Items (Get-Prop $campaign 'Findings'))
+    $shownF = @($allF | Where-Object { [string](Get-Prop $_ 'Level') -ne 'Info' })
+    $infoF = @($allF | Where-Object { [string](Get-Prop $_ 'Level') -eq 'Info' })
+    $cErrors = @(Get-Items (Get-Prop $campaign 'Errors'))
+    $cChecked = @(Get-Items (Get-Prop $campaign 'Checked'))
+    $parts = ''
+    if ((Get-Prop $campaign 'MultipleClients') -eq $true) {
+        $parts += "<p class='warn-line'>More than one ScreenConnect client is installed ($(Fmt (Get-Prop $campaign 'InstanceCount'))). This campaign adds a second client beside the customer's own one. Confirm the relay host of every instance above.</p>"
+    }
+    if ($shownF.Count -eq 0) {
+        $parts += "<p class='ok-line'>No leftovers or log traces of it were found in what was checked.</p>"
+    } else {
+        $rows = ''
+        foreach ($f in $shownF) {
+            $lvl = [string](Get-Prop $f 'Level')
+            $badge = if ($lvl -eq 'High') { "<span class='badge badge-high'>FOUND</span>" } else { "<span class='badge badge-medium'>CHECK</span>" }
+            $rows += "<tr><td>$badge</td><td>$(Fmt (Get-Prop $f 'Kind'))</td><td>$(Fmt (Get-Prop $f 'Where'))</td><td>$(Fmt (Get-Prop $f 'Detail'))</td><td>$(Fmt (Get-Prop $f 'TimeUtc') '')</td></tr>`n"
+        }
+        $parts += "<div class='table-scroll'><table class='data-table'><thead><tr><th></th><th>What</th><th>Where</th><th>Detail</th><th>Time (UTC)</th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    if ($infoF.Count -gt 0) {
+        $rows = ''
+        foreach ($f in $infoF) { $rows += "<tr><td>$(Fmt (Get-Prop $f 'TimeUtc'))</td><td>$(Fmt (Get-Prop $f 'Detail'))</td></tr>`n" }
+        $parts += "<h4>ScreenConnect install history (Windows Installer log)</h4><p class='muted'>For the timeline: when ScreenConnect clients were installed on this PC. An install at a time nobody expected is worth asking about.</p><div class='table-scroll'><table class='data-table'><thead><tr><th>Time (UTC)</th><th>Event</th></tr></thead><tbody>$rows</tbody></table></div>"
+    }
+    if ($cErrors.Count -gt 0) {
+        $parts += "<p class='warn-line'>Not checked: $(Fmt ($cErrors -join '; '))</p>"
+    }
+    $parts += "<p class='muted'>Checked: $(Fmt ($cChecked -join ', ')). Indicators as of $(Fmt $cAsOf) ($(Fmt (Get-Prop $campaign 'Source'))). A clean result is not proof: the kit has a cleanup stage that deletes its task, folder and Run key, which is why the event logs are checked too. Do not connect to a suspect PC through ScreenConnect: the kit tries to ride the technician's session back to the technician's own computer (technician clients should be on ScreenConnect 26.6.5 or later).</p>"
+    $campaignSectionHtml = "<section id='campaign'><h2>Known ScreenConnect campaign: $(Fmt $cName)</h2>$parts</section>"
+}
+
+# ---------------------------------------------------------------------------
 # Historical service-install events
 # ---------------------------------------------------------------------------
 
@@ -1289,6 +1341,7 @@ $summaryHtml
 $persistenceSectionHtml
 $powerRepairSectionHtml
 $scSectionHtml
+$campaignSectionHtml
 $otherSectionHtml
 $avUninstallSectionHtml
 $scannerSectionHtml

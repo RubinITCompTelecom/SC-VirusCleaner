@@ -102,6 +102,33 @@ controlled by ...*.
 3. **Run Offline first.** Only reconnect and run **Online** once the Offline run has removed
    ScreenConnect.
 
+**Never connect to a suspect PC through ScreenConnect** (yours or anyone's): no remote session, no
+Run Command, no file transfer. The SCKit / RelayTrap campaign (November 2026) waits for a technician to
+connect and tries to ride that session back onto the technician's own computer. Work at the keyboard,
+or through your EDR or another remote tool. Keep technician ScreenConnect clients on 26.6.5 or later.
+
+### Known campaigns
+
+Each run also checks for the published indicators of known ScreenConnect campaigns (today: SCKit /
+RelayTrap, November 2026) and lists what it finds in the console, `report.html` and `findings.json`
+(`CampaignCheck`):
+
+- on each instance: a published rogue client id, a `c=Exploited<N>` tag, a published relay host or IP,
+  a bare IP or free dynamic-DNS relay (marked *check this*, not proof), a Windows-like service name,
+  and the customer's own client stopped and set to Manual while another one runs;
+- more than one ScreenConnect client on the PC;
+- leftovers: the `TrapWatch` task, the `RelayTrapLiteAlert` Run value, `C:\ProgramData\RelayTrap`,
+  `sckit-*` in Temp, the kit's file names, `RelayTrap.exe` running, `netsh portproxy` rules, hosts-file
+  entries, DNS cache and live connections to the published addresses;
+- the event logs, which survive the kit's own cleanup stage: service installs (System 7045), task
+  registrations (TaskScheduler 106, Security 4698), ScreenConnect MSI installs (MsiInstaller
+  1033/11707) and PowerShell script blocks (4104, when that logging is on).
+
+Nothing found is not proof the PC is clean: what could not be checked (for example the Security log
+without administrator rights) is listed as *not checked*. The check only reads; removal is unchanged.
+The list is built into `detect-remote-access.ps1`; a file named `indicators.json` next to it, in the
+same shape, replaces it without a new release.
+
 ### The usual job
 
 1. **Take the PC off the network** (unplug the cable, turn Wi-Fi off) if a session might still be live.

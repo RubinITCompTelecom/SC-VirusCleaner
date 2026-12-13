@@ -996,7 +996,7 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0
+        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1007,6 +1007,11 @@ function Get-GuiFindingsView {
     $sc = Get-GuiProp $f 'ScreenConnect'
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
+    # Known-campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
+    # the cards stay neutral (D4); the report says what matched and where.
+    $campHigh = @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'CampaignCheck') 'Findings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count
+    foreach ($ci in $raw) { $campHigh += @(ConvertTo-GuiItems (Get-GuiProp $ci 'Warnings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count }
+    $view.CampaignMatchCount = $campHigh
     $view.HistoricalCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Historical')).Count
     # ScreenConnect installer files in user folders. Number = the file's place in the findings list,
     # the same 1-based number Invoke-ReviewAndRemove.ps1 prints, so "y skip 2,3" names the right files.
