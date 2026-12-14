@@ -418,6 +418,16 @@ function New-SafeReport {
         EventLogError   = Convert-ReportScalar (Get-Field $Data 'EventLogError')
         ScreenConnect   = [ordered]@{
             Instances   = @($instances)
+            InstallerFiles = @(foreach ($installer in @(Get-ArrayValue (Get-Field $screen 'InstallerFiles'))) {
+                if (-not (Get-Field $installer 'EmbeddedRelayHost')) { continue }
+                [ordered]@{
+                    SHA256 = Convert-ReportScalar (Get-Field $installer 'SHA256')
+                    EmbeddedRelayHost = Convert-ReportScalar (Get-Field $installer 'EmbeddedRelayHost')
+                    EmbeddedPort = Convert-ReportScalar (Get-Field $installer 'EmbeddedPort')
+                    EmbeddedSessionType = Convert-ReportScalar (Get-Field $installer 'EmbeddedSessionType')
+                    EmbeddedKeyFingerprint = Convert-ReportScalar (Get-Field $installer 'EmbeddedKeyFingerprint')
+                }
+            })
             ParseIssues = @($parseIssues)
             Historical  = @($historical)
         }

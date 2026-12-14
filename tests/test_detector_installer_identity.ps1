@@ -1,0 +1,51 @@
+# Read synthetic bytes only. Never execute an installer or submit a report.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'detect-remote-access.ps1'), [ref]$null, [ref]$null)
+foreach ($name in 'Get-ScParamCandidate','Get-ScParameterPair','Test-ScLaunchBlob','Test-ScLaunchString','Get-ScParamBlobRank','Find-ScParamBlob','ConvertFrom-ScParamBlob','Get-Sha256Hex','Test-ScLocalFileAvailable','Get-ScInstallerIdentity') {
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    if (-not $fn) { throw "Missing function $name" }
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:BlobRegex' }, $true)
+. ([scriptblock]::Create($assign.Extent.Text))
+$path = [IO.Path]::GetTempFileName()
+try {
+    $launch = '?e=Access&h=relay.example&p=8041&s=12345678-1234-1234-1234-123456789abc&k=secret'
+    foreach ($encoding in [Text.Encoding]::ASCII, [Text.Encoding]::Unicode) {
+        foreach ($offset in 2, 3, (1MB - 13)) {
+            $padding = New-Object byte[] $offset
+            $stream = [IO.File]::Create($path)
+            try {
+                $stream.Write($padding,0,$padding.Length)
+                $data = $encoding.GetBytes($launch + [char]0)
+                $stream.Write($data,0,$data.Length)
+            } finally { $stream.Dispose() }
+            $file = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Access&h=url.example&p=443' }
+            $cov = Get-ScInstallerIdentity -InstallerFiles @($file)
+            if ($cov.Status -ne 'Complete' -or $file.EmbeddedRelayHost -ne 'relay.example' -or
+                $file.EmbeddedPort -ne 8041 -or $file.EmbeddedSessionType -ne 'Access' -or
+                $file.EmbeddedKeyFingerprint -ne (Get-Sha256Hex 'secret').Substring(0,16)) { throw "Wrong identity for $encoding at offset $offset. $($cov.Error)" }
+        }
+    }
+    [IO.File]::WriteAllText($path,'?e=Support&h=bad.example&s=invalid')
+    $file = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Support&h=url.example&p=443' }
+    $cov = Get-ScInstallerIdentity @($file)
+    if ($file.EmbeddedRelayHost -ne 'url.example' -or $file.EmbeddedPort -ne 443) { throw 'Missing download URL identity' }
+    $bad = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Support&h=user%3Apass%40url.example&p=443' }
+    $cov = Get-ScInstallerIdentity @($bad)
+    if ($bad.EmbeddedRelayHost) { throw 'Accepted invalid relay or invalid launch' }
+    if ((Get-ScInstallerIdentity @($bad) -MaxBytes 10).Status -ne 'Partial') { throw 'Byte limit missed' }
+    if ((Get-ScInstallerIdentity @($bad) -BudgetSeconds 0).Status -ne 'Partial') { throw 'Time limit missed' }
+    if ((Get-ScInstallerIdentity @([pscustomobject]@{Path = "$path.absent"})).Status -ne 'Unavailable') { throw 'Unreadable file not reported' }
+
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Submit-ConnectWiseReport.ps1'), [ref]$null, [ref]$null)
+    foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+    $script:AnonymizeForShare = $true
+    $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($file) } })
+    $json = $safe | ConvertTo-Json -Depth 12
+    if ($json -notmatch 'url.example' -or $json -match 'https://example.org|HostUrl|secret') { throw 'Installer identity share boundary' }
+    Write-Host 'PASS: bounded installer identity and sanitized report'
+} finally { Remove-Item -LiteralPath $path -Force }

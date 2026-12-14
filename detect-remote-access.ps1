@@ -1009,6 +1009,79 @@ function Find-ScInstallerFiles {
 }
 # --- END SHARED BLOCK: ScreenConnect installer files --------------------------
 
+function Get-ScInstallerIdentity {
+    # Enrich only matched installers. A strict launch in the file takes
+    # precedence over the download URL, which can omit the session GUID.
+    param($InstallerFiles, [int]$BudgetSeconds = 30, [ValidateRange(1,33554432)][int]$MaxBytes = 32MB)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $cov = [pscustomobject]@{ Collector = 'InstallerIdentity'; Status = 'Complete'; ItemsRead = 0
+        Limit = "Per file: $MaxBytes bytes, total: $BudgetSeconds seconds"; Truncated = $false; Error = $null }
+    $marker = [regex]'(?i)e=(Access|Support|Meeting)'
+    $buffer = New-Object byte[] (1MB)
+    foreach ($installer in $InstallerFiles) {
+        if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $cov.Truncated = $true; break }
+        $blob = $null
+        try {
+            $item = Get-Item -LiteralPath $installer.Path -Force -ErrorAction Stop
+            if (-not (Test-ScLocalFileAvailable -Item $item)) { throw 'Installer is a placeholder or reparse point.' }
+            $stream = [IO.File]::OpenRead($item.FullName)
+            try {
+                $limit = [Math]::Min($stream.Length, [long]$MaxBytes)
+                if ($stream.Length -gt $limit) { $cov.Truncated = $true }
+                while ($stream.Position -lt $limit) {
+                    if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $cov.Truncated = $true; break }
+                    $size = [int][Math]::Min([long]$buffer.Length, ($limit - $stream.Position))
+                    $read = $stream.Read($buffer, 0, $size)
+                    if ($read -ne $size) { throw 'Short read while inspecting installer.' }
+                    # Decode both byte alignments. Latin-1 keeps non-ASCII bytes
+                    # distinct from printable ASCII, including question marks.
+                    foreach ($offset in -1, 0, 1) {
+                        if ($offset -lt 0) { $text = [Text.Encoding]::GetEncoding(28591).GetString($buffer, 0, $read) }
+                        else { $text = [Text.Encoding]::Unicode.GetString($buffer, $offset, $read - $offset) }
+                        if (-not $marker.IsMatch($text)) { continue }
+                        $text = $text -replace '[^\x20-\x7e]', [char]10
+                        # Keep adversarial binary input out of the general parser.
+                        # The 16 KB overlap covers an 8K-character UTF-16 string.
+                        $hit = $marker.Match($text)
+                        while ($hit.Success) {
+                            if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $cov.Truncated = $true; break }
+                            $start = $text.LastIndexOf([char]10, $hit.Index) + 1
+                            $end = $text.IndexOf([char]10, $hit.Index)
+                            if ($end -lt 0) {
+                                if ($stream.Position -lt $stream.Length) { break }
+                                $end = $text.Length
+                            }
+                            if ($end - $start -gt 8KB) { $cov.Truncated = $true }
+                            else { $blob = Test-ScLaunchString -Text $text.Substring($start, $end - $start) }
+                            if ($blob -or $end -eq $text.Length) { break }
+                            $hit = $marker.Match($text, $end + 1)
+                        }
+                        if ($blob) { break }
+                    }
+                    if ($blob -or $stream.Position -ge $limit) { break }
+                    $stream.Position -= 16KB
+                }
+                $cov.ItemsRead++
+            } finally { $stream.Dispose() }
+        } catch { $cov.Error = $_.Exception.Message }
+        if (-not $blob) { $blob = Find-ScParamBlob -Text $installer.HostUrl }
+        if (-not $blob) { continue }
+        $map = ConvertFrom-ScParamBlob -Blob $blob
+        if ([uri]::CheckHostName([string]$map.h) -eq 'Unknown') { continue }
+        $port = 0
+        $identity = [ordered]@{
+            EmbeddedRelayHost = [string]$map.h
+            EmbeddedPort = $(if ([int]::TryParse($map.p, [ref]$port) -and $port -ge 1 -and $port -le 65535) { $port })
+            EmbeddedSessionType = $(if ($map.e -in 'Access','Support','Meeting') { [string]$map.e })
+            EmbeddedKeyFingerprint = $(if ($map.k) { (Get-Sha256Hex $map.k).Substring(0,16) })
+        }
+        $installer | Add-Member -NotePropertyMembers $identity -Force
+    }
+    if ($cov.Error -and -not $cov.ItemsRead) { $cov.Status = 'Unavailable' }
+    elseif ($cov.Error -or $cov.Truncated) { $cov.Status = 'Partial' }
+    return $cov
+}
+
 function Get-ScZoneIdentifier {
     # Reads bounded Mark-of-the-Web (Zone.Identifier ADS) from a matched local
     # file. Returns ZoneId, HostUrl, ReferrerUrl (nulls when absent/FAT32).
@@ -3326,6 +3399,13 @@ try {
 
         if ($script:ServiceInstallEventCoverage) { [void]$scanCoverage.Add($script:ServiceInstallEventCoverage) }
         foreach ($irf in @($scResult.InstallerReviewFindings)) { [void]$reviewFindings.Add($irf) }
+
+        try {
+            [void]$scanCoverage.Add((Get-ScInstallerIdentity -InstallerFiles $scResult.InstallerFiles))
+        } catch {
+            [void]$scanCoverage.Add([pscustomobject]@{ Collector = 'InstallerIdentity'; Status = 'Failed'; Error = $_.Exception.Message })
+            Write-Log "  ! Installer identity failed: $($_.Exception.Message)" "Yellow"
+        }
 
         # Registry service fallback (P1) runs before binary sweep so registry-only
         # Win32 services also get binary metadata inspection.

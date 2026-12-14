@@ -719,14 +719,16 @@ if ($scInstallerFiles.Count -gt 0) {
         }
         $hostUrl = [string](Get-Prop $f 'HostUrl')
         $urlTag = if ($hostUrl) { "<br><span class='muted'>Download URL: $(Fmt $hostUrl)</span>" } else { '' }
-        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))$urlTag$leftTag</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
+        $relay = [string](Get-Prop $f 'EmbeddedRelayHost')
+        if ($relay -and (Get-Prop $f 'EmbeddedPort')) { $relay += ':' + (Get-Prop $f 'EmbeddedPort') }
+        $rows += "<tr><td class='mono'>$(Fmt (Get-Prop $f 'Path'))$urlTag$leftTag</td><td>$(Fmt (Get-Prop $f 'Owner'))</td><td>$(Fmt (Get-Prop $f 'MatchedBy'))</td><td>$(Fmt $relay)</td><td>$(Fmt $sig)</td><td>$(Fmt (Get-Prop $f 'ModifiedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $f 'Sha256'))</td></tr>`n"
     }
     $scSectionHtml += @"
 <section id='screenconnect-installers'><h2>ScreenConnect installer files in user folders ($($scInstallerFiles.Count)$(if ($leftShown -gt 0) { ' - ' + $leftShown + ' left in place' }))</h2>
 <p class='muted'>Installer or client files found in Downloads, Desktop, Documents or Temp. An approved removal moves them to quarantine (never deleted); see the removal manifest for what happened to each.</p>
 <div class="table-scroll">
 <table class="data-table">
-  <thead><tr><th>Path</th><th>User</th><th>Found by</th><th>Signature</th><th>Modified (UTC)</th><th>SHA256</th></tr></thead>
+  <thead><tr><th>Path</th><th>User</th><th>Found by</th><th>Installer or download relay</th><th>Signature</th><th>Modified (UTC)</th><th>SHA256</th></tr></thead>
   <tbody>$rows</tbody>
 </table>
 </div>
@@ -779,7 +781,9 @@ if ($scScanCoverage.Count -gt 0) {
         $oldest = [string](Get-Prop $cov 'OldestEventReadUtc')
         $newest = [string](Get-Prop $cov 'NewestEventReadUtc')
         $range = if ($oldest -or $newest) { "$oldest to $newest" } else { '' }
-        $covRows += "<tr><td>$(Fmt (Get-Prop $cov 'Collector'))</td><td>$(Fmt (Get-Prop $cov 'Status'))</td><td>$(Fmt (Get-Prop $cov 'EventsRead'))</td><td>$(Fmt (Get-Prop $cov 'Truncated'))</td><td>$(Fmt $range)</td><td>$(Fmt (Get-Prop $cov 'Error'))</td></tr>`n"
+        $readCount = Get-Prop $cov 'ItemsRead'
+        if ($null -eq $readCount) { $readCount = Get-Prop $cov 'EventsRead' }
+        $covRows += "<tr><td>$(Fmt (Get-Prop $cov 'Collector'))</td><td>$(Fmt (Get-Prop $cov 'Status'))</td><td>$(Fmt $readCount)</td><td>$(Fmt (Get-Prop $cov 'Truncated'))</td><td>$(Fmt $range)</td><td>$(Fmt (Get-Prop $cov 'Error'))</td></tr>`n"
     }
     $scSectionHtml += @"
 <section id='screenconnect-coverage'><h2>Detection scan coverage</h2>
