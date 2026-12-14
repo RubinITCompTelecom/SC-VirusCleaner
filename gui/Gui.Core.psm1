@@ -656,6 +656,18 @@ function Get-GuiFinalStatus {
     return [int]$Session.PipeRc
 }
 
+function Publish-GuiReportCopies {
+    # The Desktop copy and the C:\RIT-SCC\Reports backup, under the readable name. Same helper and
+    # the same call as START-HERE.bat (tools\ReportCopies.psm1), run in a child process (the GUI
+    # loads no engine module itself). Returns 0 when both copies were written.
+    param($Session, [string]$Report, [string]$DesktopDir = '')
+    $d = $DesktopDir
+    if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
+    $cmd = "try { Import-Module (Join-Path `$env:SCC_DP0 'tools\ReportCopies.psm1'); `$null = Publish-SccReportCopies -ReportPath `$env:SCC_REPORT -DesktopDir `$env:SCC_DESKTOP } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }"
+    $r = Invoke-GuiCapture -Arguments ('-NoProfile -ExecutionPolicy Bypass -Command ' + (ConvertTo-GuiArg $cmd)) -Environment @{ SCC_DP0 = $Session.ToolRoot; SCC_REPORT = $Report; SCC_DESKTOP = [string]$d }
+    return $(if ($r.ExitCode -eq 0) { 0 } else { 1 })
+}
+
 function Invoke-GuiBuiltin {
     # The few things the batch file does itself rather than through a script: open the
     # report and leave a copy on the Desktop. Returns an exit code (0 = fine).
@@ -664,27 +676,14 @@ function Invoke-GuiBuiltin {
     switch ($Action.Builtin) {
         'OpenReportAndDesktopCopy' {
             if ($NoOpen) { $Session.ReportOpened = $true; return 0 }
-            $rc = 0
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"' + ($report -replace '/', '\') + '"') } catch { }
             try { Start-Process -FilePath ($report -replace '/', '\'); $Session.ReportOpened = $true } catch { $Session.ReportOpened = $false }
-            try {
-                $d = $DesktopDir
-                if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
-                if (-not $d) { $d = Join-Path $env:USERPROFILE 'Desktop' }
-                Copy-Item -LiteralPath ($report -replace '/', '\') -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop
-            } catch { $rc = 1 }
-            return $rc
+            return (Publish-GuiReportCopies -Session $Session -Report ($report -replace '/', '\') -DesktopDir $DesktopDir)
         }
         'DesktopCopyRefresh' {
             if ($NoOpen) { return 0 }
-            try {
-                $d = $DesktopDir
-                if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
-                if (-not $d) { $d = Join-Path $env:USERPROFILE 'Desktop' }
-                # The share adds the paste link to the report it shared (the after-scans one when it was rebuilt).
-                Copy-Item -LiteralPath (Get-GuiShareTargets -Session $Session).Report -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop
-                return 0
-            } catch { return 1 }
+            # The share adds the paste link to the report it shared (the after-scans one when it was rebuilt).
+            return (Publish-GuiReportCopies -Session $Session -Report (Get-GuiShareTargets -Session $Session).Report -DesktopDir $DesktopDir)
         }
         default { throw ('Unknown builtin: ' + $Action.Builtin) }
     }

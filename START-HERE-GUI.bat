@@ -7,7 +7,7 @@ rem  console. The window runs the same scripts START-HERE.bat runs, one at a tim
 rem
 rem  The window toggles between the Offline half (no internet), the Online half,
 rem  Detect only and Stage tools (no full run: that is Offline, then Online). It asks the same questions the
-rem  batch files ask; removal needs the technician to type REMOVE. START-HERE.bat /
+rem  batch files ask; removal needs the technician to click Remove. START-HERE.bat /
 rem  START-HERE-OFFLINE.bat / START-HERE-ONLINE.bat are unchanged and remain the
 rem  fallback.
 rem

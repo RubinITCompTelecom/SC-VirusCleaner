@@ -1582,26 +1582,18 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     # run-root original is preserved; a failed copy is reported visibly (never
     # silently swallowed) but does not fail the stage - the report exists in
     # the run root either way.
+    # tools\ReportCopies.psm1 names the copy after the PC and the run's start time (another run
+    # never overwrites it) and keeps a second copy in <output root>\Reports.
     try {
         $desktopDir = [Environment]::GetFolderPath('Desktop')
-        if (-not $desktopDir) { $desktopDir = Join-Path $env:USERPROFILE 'Desktop' }
-        if ($desktopDir -and (Test-Path -LiteralPath $reportHtml)) {
-            $desktopReport = Join-Path $desktopDir 'report.html'
-            $reportOnDesktop = $false
-            try {
-                $reportOnDesktop = ([System.IO.Path]::GetFullPath($reportHtml) -ieq [System.IO.Path]::GetFullPath($desktopReport))
-            } catch {
-                $reportOnDesktop = $false
-            }
-            if ($reportOnDesktop) {
-                Write-StageLog "Report is already on the Desktop - no copy needed."
-            } else {
-                Copy-Item -LiteralPath $reportHtml -Destination $desktopReport -Force -ErrorAction Stop
-                Write-StageLog ("Report copy placed on the Desktop: " + $desktopReport)
-            }
+        if (Test-Path -LiteralPath $reportHtml) {
+            Import-Module (Join-Path $ScriptRoot 'tools\ReportCopies.psm1') -Force
+            $copies = Publish-SccReportCopies -ReportPath $reportHtml -DesktopDir $desktopDir
+            Write-StageLog ("Report copy placed on the Desktop: " + $copies.DesktopCopy)
+            Write-StageLog ("Report backup (all runs are kept here): " + $copies.ArchiveCopy)
         }
     } catch {
-        Write-StageLog ("Could not copy report.html to the Desktop: " + $_.Exception.Message) 'Warn'
+        Write-StageLog ("Could not copy report.html to the Desktop or the Reports backup folder: " + $_.Exception.Message) 'Warn'
     }
 
     return @{ ReportHtml = $reportHtml; ResultsJson = $resultsJson; FindingsJson = $findingsJson; ReportUploadExitCode = $reportUploadExitCode; ConnectWisePackage = $reportUploadPackage }

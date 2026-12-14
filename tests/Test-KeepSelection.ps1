@@ -210,6 +210,10 @@ try {
     Check ($r.Exit -eq 0 -and $null -eq $r.Plan) 'all installer files skipped, no instance: no plan, nothing removed'
     Check ($r.Kept -and @($r.Kept.LeftInstallerFiles).Count -eq 3) 'all installer files skipped: all three recorded as left in place'
     Check ($r.Out -match 'Nothing left to remove') 'all installer files skipped: says nothing is left to remove'
+    $r = Invoke-Review 'gui-skip' @('-SelectKeep') "1,2,3`nn keep`n" -Installers -InstallerCount 2
+    Check ($r.Exit -eq 0 -and $null -eq $r.Plan -and @($r.Kept.Kept).Count -eq 3 -and @($r.Kept.LeftInstallerFiles).Count -eq 2) 'Skip quarantine records kept instances and files without a plan'
+    $r = Invoke-Review 'gui-skip-mismatch' @() "n keep`n" -Installers -InstallerCount 2
+    Check ($r.Exit -eq 0 -and $null -eq $r.Plan -and $null -eq $r.Kept) 'Skip quarantine never approves an unexpected removal'
     $r = Invoke-Review 'inst-skipbad' @() "y skip 4`ny skip x`nn`n" -NoInstances -Installers -InstallerCount 3
     Check ($r.Exit -eq 0 -and -not $r.Timeout -and $null -eq $r.Plan) 'a number outside the list is never guessed: asked again, then n removes nothing'
     Check (([regex]::Matches($r.Out, 'Remove all detected ScreenConnect instances\? \[y/N\]')).Count -eq 3) 'the question is printed again after each answer that is not understood'

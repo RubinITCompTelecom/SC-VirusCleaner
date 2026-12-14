@@ -2510,7 +2510,7 @@ foreach ($inst in $scInstancesArray) {
             # ConnectWise/ScreenConnect Authenticode signer. Review the full
             # manifest before removal; signature proof does not replace operator
             # approval or the current-run plan binding.
-            if ($Execute -and $verification.SignatureVerified) {
+            if ($Execute -and (Get-EntryPropertySafe -Instance $verification -PropertyName 'SignatureVerified')) {
                 Write-Log "  NOTE: identity and Authenticode signer verified; review the instance before removal." 'Warn'
             } elseif ($Execute) {
                 Write-Log "  NOTE: identity verified, but Authenticode signer was not verified (see note above); review the instance before removal." 'Warn'
@@ -2849,6 +2849,52 @@ if ($Execute -and -not $finalMarkerOk) {
 if ($Execute -and $script:ResumeMarkerWriteFailed) {
     $overallSuccess = $false
     Write-Log 'One or more resume-marker writes failed; removal remains incomplete for safe resume.' 'Error'
+}
+
+# -----------------------------------------------------------------------------
+# Pack the quarantine into quarantine.zip (QuarantineZip.psm1)
+#
+# Runs last, after every move and its identity check. The zip is written,
+# re-opened and every entry checked against the SHA-256 of the file it came
+# from; only then are the loose copies removed. The content is kept, in the zip.
+# Skipped while a move is still queued for the reboot: that move needs its
+# quarantine folder, and the reboot-resume run zips everything once verified.
+# -----------------------------------------------------------------------------
+if ($Execute) {
+    Write-Section "Packing the quarantine into a zip"
+    $pendingReboot = @($script:ResumeStatuses | Where-Object { [string](Get-EntryPropertySafe -Instance $_ -PropertyName 'Status') -eq 'RebootPending' })
+    $pendingMoves = @($script:Manifest | Where-Object { $_.Action -eq 'Quarantine' -and $_.Result -eq 'Deferred' })
+    $qzModule = Join-Path $PSScriptRoot 'QuarantineZip.psm1'
+    if ($pendingReboot.Count -gt 0 -or ($pendingMoves.Count -gt 0 -and -not $Resume)) {
+        Write-Log '  A move or cleanup waits for the reboot; the quarantine is zipped by the reboot-resume run.' 'Warn'
+        Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details 'Waiting for the reboot: the reboot-resume run zips the quarantine once every move is verified'
+    } elseif (-not (Test-Path -LiteralPath $qzModule)) {
+        Write-Log "  QuarantineZip.psm1 not found next to this script; the quarantined files stay loose in $quarantineDir" 'Warn'
+        Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details 'QuarantineZip.psm1 missing; files left loose in the quarantine folder'
+    } else {
+        try {
+            Import-Module $qzModule -Force -ErrorAction Stop
+            $qz = Compress-SccQuarantine -QuarantineDir $quarantineDir
+            if ($qz.Status -eq 'Empty') {
+                Write-Log '  Nothing in the quarantine folder to zip.'
+            } elseif ($qz.Status -eq 'Zipped') {
+                try { Protect-QuarantinePathAcl -Path $qz.ZipPath } catch { Write-Log "  Could not lock the zip's permissions: $($_.Exception.Message)" 'Warn' }
+                Write-Log ("  Zipped " + $qz.FileCount + " file(s) into " + $qz.ZipPath + " (SHA256 " + $qz.ZipSha256 + "); " + $qz.RemovedCount + " loose copy(ies) removed after each entry matched its SHA-256.")
+                $qzDetails = "Zipped " + $qz.FileCount + " file(s), " + $qz.Bytes + " bytes. Zip SHA256: " + $qz.ZipSha256 + ". Every entry matched the SHA-256 of its file before the loose copy was removed (" + $qz.RemovedCount + " removed). Entry names are the paths under " + $quarantineDir + "."
+                if (@($qz.LeftLoose).Count -gt 0) {
+                    Write-Log ("  " + $qz.Error) 'Warn'
+                    $qzDetails += ' ' + $qz.Error
+                }
+                Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $qz.ZipPath -Result 'Success' -Details $qzDetails
+            } else {
+                Write-Log "  Could not zip the quarantine; the files stay loose in ${quarantineDir}: $($qz.Error)" 'Warn'
+                Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details ('Zip failed, nothing removed: ' + $qz.Error)
+            }
+        } catch {
+            Write-Log "  Could not zip the quarantine; the files stay loose in ${quarantineDir}: $($_.Exception.Message)" 'Warn'
+            Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details ('Zip failed, nothing removed: ' + $_.Exception.Message)
+        }
+    }
 }
 
 # -----------------------------------------------------------------------------

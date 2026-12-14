@@ -230,7 +230,7 @@ try {
     Check ($preOff -like '*-SkipToolPack*') 'offline passes -SkipToolPack to preflight (pack is never staged offline)'
     $submit = @($off.Trace | Where-Object { $_ -like 'Submit-ConnectWiseReport.ps1|*' })[0]
     Check ($submit -like '*-NoUpload*') 'offline builds the package with -NoUpload (no share)'
-    $runs = @(Get-ChildItem -LiteralPath $h.Rit -Directory)
+    $runs = @(Get-ChildItem -LiteralPath $h.Rit -Directory | Where-Object { $_.Name -ne 'Reports' })   # Reports = the report backup folder, not a run
     Check ($runs.Count -eq 1) 'offline created exactly one run folder'
     $marker = Join-Path $runs[0].FullName 'phase-offline.json'
     Check (Test-Path -LiteralPath $marker) 'offline wrote phase-offline.json'
@@ -239,10 +239,10 @@ try {
         Check ($m.Phase -eq 'offline') 'marker says phase offline'
         Check ([string]$m.FindingsJson -like '*findings.json') 'marker records the findings.json path'
     }
-    Check ($off.Out -match 'OFFLINE HALF FINISHED') 'offline prints the next-step banner'
+    Check ($off.Out -match 'PART 2 - OFFLINE - FINISHED') 'offline prints the next-step banner'
     Check (([regex]::Matches($off.Out, 'report\.html would be opened')).Count -eq 1) 'offline opens exactly one report (the final report.html of this run)'
     # Offline screen: its own steps 1-7 only, nothing about the online half's steps.
-    Check ($off.Out -match 'SC-VIRUSCLEANER - OFFLINE') 'offline banner names the offline run'
+    Check ($off.Out -match 'SC-VIRUSCLEANER - PART 2: OFFLINE') 'offline banner names the offline run'
     foreach ($s in 'STEP 1/7: Preflight', 'STEP 2/7: Before snapshot', 'STEP 3/7: Remote-access detection', 'STEP 4/7: Review/remove ScreenConnect', 'STEP 5/7: Persistence inventory and review', 'STEP 5b/7: Open review windows', 'STEP 6/7: Optional power-options repair', 'STEP 7/7: Report') {
         Check ($off.Out.Contains($s)) ('offline shows "' + $s + '"')
     }
@@ -297,9 +297,9 @@ try {
         Check ($submitOn[0] -like ('*' + $runs[0].FullName + '*findings.json*')) 'online share uses the offline run findings.json'
         Check ($submitOn[0] -like '*-ReportHtml *report-after-scans.html*' -and $submitOn[0] -like '*-PersistenceResult *after-scans\persistence\result.json*') 'online shares the after-scans report and persistence results'
     }
-    Check (@(Get-ChildItem -LiteralPath $h.Rit -Directory).Count -eq 1) 'online continued the same run folder (no new one)'
+    Check (@(Get-ChildItem -LiteralPath $h.Rit -Directory | Where-Object { $_.Name -ne 'Reports' }).Count -eq 1) 'online continued the same run folder (no new one)'
     Check (Test-Path -LiteralPath (Join-Path $runs[0].FullName 'phase-online.json')) 'online wrote phase-online.json'
-    Check ($on.Out -match 'SC-VIRUSCLEANER - ONLINE') 'online banner names the online run'
+    Check ($on.Out -match 'SC-VIRUSCLEANER - PART 3: ONLINE') 'online banner names the online run'
     Check ($on.Out.Contains('-- 2a: KVRT --') -and $on.Out.Contains('-- 2c: Malwarebytes --') -and -not $on.Out.Contains('-- 6a:')) 'online scanner sub-steps are 2a-2c'
     foreach ($s in 'STEP 1/5: Download the tool pack', 'STEP 2/5: Antivirus scans', 'STEP 3/5: Persistence check again, after the scans', 'STEP 3b/5: Open review windows', 'STEP 4/5: Uninstall third-party AV', 'STEP 5/5: Share the report') {
         Check ($on.Out.Contains($s)) ('online shows "' + $s + '"')
@@ -364,11 +364,12 @@ exit 1
     }
     Check (-not ($full.Out -match 'Keep any ScreenConnect')) 'full run does not ask the keep question'
     Check ($full.Out.Contains('-- 6a: KVRT --') -and $full.Out.Contains('-- 6c: Malwarebytes --')) 'full run keeps scanner sub-steps 6a-6c'
-    Check (@(Get-ChildItem -LiteralPath (Join-Path $work 'full-desktop') -Filter 'report.html').Count -eq 1) 'report Desktop copy went to the test folder, not the real Desktop'
+    Check (@(Get-ChildItem -LiteralPath (Join-Path $work 'full-desktop') -Filter 'SC-VirusCleaner report - *.html').Count -eq 1) 'report Desktop copy went to the test folder, not the real Desktop'
+    Check (@(Get-ChildItem -LiteralPath (Join-Path $h4.Rit 'Reports') -Filter 'SC-VirusCleaner report - *.html' -ErrorAction SilentlyContinue).Count -eq 1) 'report backup copy went to Reports beside the run folders'
     $perFull = @($full.Trace | Where-Object { $_ -like 'Invoke-PersistenceScan.ps1|*' })[0]
     Check ($perFull -notlike '*Timeout*') 'full run keeps the default persistence timeouts'
     $pfSrc = [IO.File]::ReadAllText((Join-Path $ToolRoot 'preflight.ps1'))
-    Check ((Get-Acl -LiteralPath (@(Get-ChildItem -LiteralPath $h4.Rit -Directory)[0].FullName)).AreAccessRulesProtected -eq $false) 'full run folder is created exactly as before (not locked)'
+    Check ((Get-Acl -LiteralPath (@(Get-ChildItem -LiteralPath $h4.Rit -Directory | Where-Object { $_.Name -ne 'Reports' })[0].FullName)).AreAccessRulesProtected -eq $false) 'full run folder is created exactly as before (not locked)'
     Check (($pfSrc -match '\[switch\]\$SkipToolPack') -and ($pfSrc -match 'if \(\$SkipToolPack\)')) 'preflight.ps1 declares -SkipToolPack and branches on it before the pack check'
 
     if ($OriginalBat) {

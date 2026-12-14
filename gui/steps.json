@@ -4,10 +4,10 @@
   "ModesNote": "Window = offered on the window's start panel. Full is kept for the parity test only: in the window it would just repeat Offline then Online (owner, 2026-11-10). Detect is the one mode with no launcher: a strict prefix of the offline half's calls plus its report, and it removes nothing.",
   "Modes": {
     "Full":    { "Phase": "ALL",     "Launcher": "START-HERE.bat",         "RunRoot": "new",          "Window": false, "Label": "Full run" },
-    "Offline": { "Phase": "OFFLINE", "Launcher": "START-HERE-OFFLINE.bat", "RunRoot": "new-locked",   "Window": true,  "Label": "Offline half (no internet needed)" },
-    "Online":  { "Phase": "ONLINE",  "Launcher": "START-HERE-ONLINE.bat",  "RunRoot": "prior-or-new", "Window": true,  "Label": "Online half (needs internet)" },
+    "Offline": { "Phase": "OFFLINE", "Launcher": "START-HERE-OFFLINE.bat", "RunRoot": "new-locked",   "Window": true,  "Label": "Part 2 - Offline (no internet needed)" },
+    "Online":  { "Phase": "ONLINE",  "Launcher": "START-HERE-ONLINE.bat",  "RunRoot": "prior-or-new", "Window": true,  "Label": "Part 3 - Online (needs internet)" },
     "Detect":  { "Phase": "DETECT",  "Launcher": "(GUI only: steps 2, 3, 4 and the report of the offline half; removes nothing)", "RunRoot": "new", "Window": true, "Label": "Detect only (nothing is changed)" },
-    "Stage":   { "Phase": "STAGE",   "Launcher": "START-HERE.bat --stage", "RunRoot": "none",         "Window": true,  "Label": "Stage tools only (needs internet)" }
+    "Stage":   { "Phase": "STAGE",   "Launcher": "START-HERE.bat --stage", "RunRoot": "none",         "Window": true,  "Label": "Part 1 - Stage tools (needs internet)" }
   },
   "Steps": [
     {

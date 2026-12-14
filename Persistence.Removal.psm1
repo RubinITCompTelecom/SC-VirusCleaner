@@ -272,9 +272,29 @@ function Invoke-SccPersistenceReview {
         } catch { $act.Error=$_.Exception.Message; [void]$errors.Add($act.Error) }
         [void]$actions.Add([pscustomobject]$act)
     }
+    # Startup files moved to quarantine\ are packed into quarantine.zip (QuarantineZip.psm1): every entry is
+    # checked against the file's SHA-256 before the loose copy is removed. A failed zip leaves them loose.
+    $qzip=$null; $qdirAll=Join-Path $OutDir 'quarantine'
+    $startupRemoved=@($actions | Where-Object { $_.Kind -notin @('ScheduledTask','RunKey') -and $_.Status -eq 'Removed' -and $_.BackupPath })
+    if ($startupRemoved.Count -gt 0 -and -not ($script:TestHooks -and $script:TestHooks.MoveFile)) {
+        try {
+            $qzMod=Join-Path $PSScriptRoot 'QuarantineZip.psm1'
+            if (-not (Test-Path -LiteralPath $qzMod)) { throw 'QuarantineZip.psm1 missing' }
+            Import-Module $qzMod -Force -ErrorAction Stop
+            $qz=Compress-SccQuarantine -QuarantineDir $qdirAll
+            $qzip=[pscustomobject]@{Status=$qz.Status;ZipPath=$qz.ZipPath;ZipSha256=$qz.ZipSha256;FileCount=$qz.FileCount;RemovedCount=$qz.RemovedCount;Error=$qz.Error}
+            if ($qz.Status -eq 'Zipped') {
+                $qroot=[IO.Path]::GetFullPath($qdirAll).TrimEnd('\')+'\'
+                foreach ($a in $startupRemoved) {
+                    $bp=[IO.Path]::GetFullPath([string]$a.BackupPath)
+                    if ($bp.StartsWith($qroot,[StringComparison]::OrdinalIgnoreCase) -and -not (Test-Path -LiteralPath $bp)) { $a.BackupPath=$qz.ZipPath+' -> '+$bp.Substring($qroot.Length).Replace('\','/') }
+                }
+            }
+        } catch { $qzip=[pscustomobject]@{Status='Failed';ZipPath=$null;ZipSha256=$null;FileCount=0;RemovedCount=0;Error=$_.Exception.Message} }
+    }
     if ($errors.Count -gt 0 -and $actions.Count -gt 0) { $status='Incomplete' }
     elseif ($actions.Count -gt 0) { $status='Completed' }
-    $result=[pscustomobject]@{SchemaVersion=1;Status=$status;Actions=@($actions.ToArray());Errors=@($errors.ToArray())}
+    $result=[pscustomobject]@{SchemaVersion=1;Status=$status;Actions=@($actions.ToArray());Errors=@($errors.ToArray());QuarantineZip=$qzip}
     try { Write-SccRemovalResult -OutDir $OutDir -Result $result } catch { throw "Could not write removal result: $($_.Exception.Message)" }
     return $result
 }

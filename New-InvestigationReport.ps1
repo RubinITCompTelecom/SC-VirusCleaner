@@ -240,7 +240,10 @@ if ($DiffPath) {
                 -not $diffData.PSObject.Properties['AfterCollectionErrors']) {
                 throw 'Diff completeness metadata is missing or invalid; this comparison cannot be verified.'
             }
-            if ($verdict -cne 'RESURRECTION' -and (-not $beforeFlag -or -not $afterFlag)) {
+            if ($verdict -cne 'RESURRECTION' -and (
+                -not $beforeFlag -or -not $afterFlag -or
+                @(Get-Items (Get-Prop $diffData 'BeforeCollectionErrors')).Count -gt 0 -or
+                @(Get-Items (Get-Prop $diffData 'AfterCollectionErrors')).Count -gt 0)) {
                 $diffData.Verdict = 'INCOMPLETE'
             }
         }
@@ -1305,6 +1308,21 @@ header { border-bottom: 3px solid var(--ink); padding-bottom: 12px; margin-botto
 .parse-issue-body { margin-bottom: 4px; }
 
 .file-list { font-size: 12.5px; word-break: break-all; }
+.quick-summary { border: 2px solid var(--ink); border-radius: 8px; padding: 4px 18px 14px 18px; margin: 16px 0 8px 0; }
+.quick-summary h2 { border-bottom: none; margin-top: 14px; }
+.qs-verdict { font-size: 20px; font-weight: 800; padding: 12px 16px; border-radius: 6px; border: 2px solid; margin: 6px 0 12px 0; }
+.qs-verdict.qs-ok { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
+.qs-verdict.qs-warn { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
+.qs-verdict.qs-danger { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
+.qs-grid { display: flex; flex-wrap: wrap; gap: 12px; }
+.qs-box { flex: 1 1 300px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px 14px; background: var(--bg-alt); margin-bottom: 12px; }
+.qs-box h3 { margin: 10px 0 6px 0; }
+.qs-box ul { margin: 0; padding-left: 20px; }
+.qs-box li { margin: 4px 0; }
+.qs-box ul.qs-sub { margin: 4px 0; font-size: 12.5px; word-break: break-all; }
+.qs-todo { border-left: 6px solid var(--warn-border); background: var(--bg); }
+.qs-none { color: var(--ok-text); font-weight: 600; }
+.details-divider { margin-top: 36px; font-size: 20px; border-bottom: 3px solid var(--ink); }
 footer { margin-top: 30px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 
 @media print {
@@ -1394,6 +1412,186 @@ if ($PowerOptionsRepair) {
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Quick summary (easy view): the few facts a technician needs, at the top.
+# Everything below it is the full technician detail, unchanged. Built only
+# from data already loaded above; it adds no new conclusions of its own.
+# ---------------------------------------------------------------------------
+function Format-QsList {
+    # Up to $Max items as an HTML list, with "and N more" when cut.
+    param([object[]]$Items, [int]$Max = 5)
+    $all = @($Items | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if ($all.Count -eq 0) { return '' }
+    $out = '<ul class="qs-sub">'
+    foreach ($i in @($all | Select-Object -First $Max)) { $out += '<li>' + (Fmt $i) + '</li>' }
+    if ($all.Count -gt $Max) { $out += '<li class="muted">and ' + ($all.Count - $Max) + ' more (see the details below)</li>' }
+    return $out + '</ul>'
+}
+
+$qsKeptKeys = @{}
+$qsLeftPaths = @{}
+if ($KeptInstances -and (Test-Path -LiteralPath $KeptInstances)) {
+    try {
+        $qsKeptDoc = (Get-Content -LiteralPath $KeptInstances -Raw -Encoding UTF8) | ConvertFrom-Json
+        foreach ($ki in @(Get-Items (Get-Prop $qsKeptDoc 'Kept'))) {
+            $kid = Get-Prop $ki 'Identifier'; if (-not $kid) { $kid = Get-Prop $ki 'Key' }
+            if ($kid) { $qsKeptKeys[[string]$kid] = $true }
+        }
+        foreach ($lf in @(Get-Items (Get-Prop $qsKeptDoc 'LeftInstallerFiles'))) {
+            $lp = [string](Get-Prop $lf 'Path'); if ($lp) { $qsLeftPaths[$lp.ToLowerInvariant()] = $true }
+        }
+    } catch { }
+}
+
+# ScreenConnect instances: kept / renamed / to remove, with their relay hosts.
+$qsKept = @(); $qsRenamed = @(); $qsActive = @(); $qsRelays = @()
+foreach ($inst in $scInstances) {
+    $iid = Get-Prop $inst 'Identifier'; if (-not $iid) { $iid = Get-Prop $inst 'Key' }
+    $rh = [string](Get-Prop $inst 'RelayHost'); $rp = [string](Get-Prop $inst 'RelayPort')
+    $relay = if ($rh) { $rh + $(if ($rp) { ':' + $rp } else { '' }) } else { 'relay host not determined' }
+    if ($iid -and $qsKeptKeys.ContainsKey([string]$iid)) { $qsKept += $relay; continue }
+    if ((Get-Prop $inst 'Renamed') -eq $true) {
+        $exe = [string](Get-Prop $inst 'MainExe'); if (-not $exe) { $exe = [string](Get-Prop $inst 'ServiceImagePath') }
+        $qsRenamed += ($relay + $(if ($exe) { ' - ' + $exe } else { '' }))
+    } else { $qsActive += $inst }
+    $qsRelays += $relay
+}
+
+# Removal manifest: real (not dry-run) actions, problems, reboot, the quarantine zip.
+$qsRealEntries = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Result') -notin @('DryRun', '') })
+$qsRemovalRan = ($qsRealEntries.Count -gt 0)
+$qsProblems = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Result') -in @('Failed', 'Rejected', 'PRODUCT_VERIFICATION_FAILED', 'LaunchFailed', 'TimeoutLeftRunning') })
+$qsDeferred = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Result') -eq 'Deferred' })
+$qsResumed = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action') -eq 'ResumeVerify' -and [string](Get-Prop $_ 'Result') -eq 'Success' })
+$qsQuarantined = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action') -eq 'Quarantine' -and [string](Get-Prop $_ 'Result') -eq 'Success' })
+$qsZip = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action') -eq 'QuarantineZip' } | Select-Object -Last 1)
+$qsUnverified = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action') -eq 'ProductVerification' -and [string](Get-Prop $_ 'Result') -eq 'PRODUCT_VERIFICATION_FAILED' })
+
+# Installer files, review-only, campaign, other tools, scanners, diff.
+$qsInstallerLeft = @($scInstallerFiles | Where-Object { $p = [string](Get-Prop $_ 'Path'); $p -and $qsLeftPaths.ContainsKey($p.ToLowerInvariant()) })
+$qsReviewPaths = @($scReviewFindings | ForEach-Object { $p = [string](Get-Prop $_ 'Path'); if (-not $p) { $p = [string](Get-Prop $_ 'Identity') }; $r = [string](Get-Prop $_ 'Reason'); $p + $(if ($r) { ' (' + $r + ')' } else { '' }) })
+$qsCampaignHigh = @()
+if ($null -ne $campaign) { $qsCampaignHigh = @(Get-Items (Get-Prop $campaign 'Findings') | Where-Object { [string](Get-Prop $_ 'Level') -eq 'High' }) }
+$qsOtherNames = @($otherAgentGroups | Where-Object { @($_.Hits).Count -gt 0 } | ForEach-Object { [string]$_.Name + ' (' + @($_.Hits).Count + ')' })
+$qsThreats = 0; $qsScanLines = @(); $qsScansNotDone = @()
+if ($ScannerSummary -and $scannerData) {
+    foreach ($s in @($scannerData)) {
+        if ($null -eq $s) { continue }
+        $sn = [string](Get-Prop $s 'Scanner'); if (-not $sn) { $sn = [string](Get-Prop $s 'Tool') }
+        $st = [string](Get-Prop $s 'Status')
+        $sf = $null; $fp = [string](Get-Prop $s 'FindingsPath')
+        if ($fp -and (Test-Path -LiteralPath $fp)) { try { $sf = (Get-Content -LiteralPath $fp -Raw -Encoding UTF8) | ConvertFrom-Json } catch { } }
+        if (-not $sf) { $sf = Get-Prop $s 'Findings' }
+        $tc = 0; if ($sf) { $tc = [int](Get-Prop $sf 'ThreatCount') }
+        $qsThreats += $tc
+        $qsScanLines += ($sn + ': ' + $(if ($st) { $st } else { 'status unknown' }) + $(if ($tc -gt 0) { ', ' + $tc + ' threat(s)' } elseif ($st -eq 'Completed') { ', clean' } else { '' }))
+        if ($st -ne 'Completed') { $qsScansNotDone += $sn }
+    }
+}
+$qsDiffVerdict = if ($diffData) { [string](Get-Prop $diffData 'Verdict' 'UNKNOWN') } elseif ($diffError) { 'UNAVAILABLE' } else { '' }
+
+# One verdict, most serious first.
+$qsVerdictClass = 'qs-ok'; $qsVerdict = 'No ScreenConnect found on this PC.'
+if ($qsDiffVerdict -eq 'RESURRECTION') {
+    $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect came back after it was removed.'
+} elseif ($qsActive.Count -gt 0 -and -not $qsRemovalRan) {
+    $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect is installed on this PC (' + $qsActive.Count + ' copy/copies, not removed in this run).'
+} elseif ($qsRemovalRan -and ($qsProblems.Count -gt 0 -or $qsUnverified.Count -gt 0)) {
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'The removal ran, but some steps did not work.'
+} elseif ($qsRemovalRan -and $qsDeferred.Count -gt 0 -and $qsResumed.Count -eq 0) {
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'The removal finishes after a restart.'
+} elseif ($qsRenamed.Count -gt 0) {
+    $qsVerdictClass = 'qs-danger'; $qsVerdict = 'A renamed ScreenConnect copy is on this PC. It must be removed by hand.'
+} elseif ($qsRemovalRan -and $qsQuarantined.Count -gt 0) {
+    $qsVerdictClass = 'qs-ok'; $qsVerdict = 'ScreenConnect was removed.'
+} elseif ($qsKept.Count -gt 0 -and $qsActive.Count -eq 0) {
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect is installed and was kept as legitimate.'
+} elseif ($scReviewFindings.Count -gt 0 -or $scInstallerFiles.Count -gt 0 -or $qsCampaignHigh.Count -gt 0) {
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'No installed ScreenConnect, but some files need a look.'
+} elseif ($null -eq $scResult) {
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect was not part of this scan.'
+}
+
+# What was found.
+$qsFound = @()
+if ($null -ne $scResult) {
+    if ($scCount -eq 0) { $qsFound += '<li>ScreenConnect installed: none</li>' }
+    else {
+        $parts = @(); if ($qsActive.Count) { $parts += ([string]$qsActive.Count + ' to remove') }; if ($qsKept.Count) { $parts += ([string]$qsKept.Count + ' kept as legitimate') }; if ($qsRenamed.Count) { $parts += ([string]$qsRenamed.Count + ' renamed') }
+        $qsFound += ('<li>ScreenConnect installed: <strong>' + $scCount + '</strong> (' + (Fmt ($parts -join ', ')) + '). Relay host(s):' + (Format-QsList $qsRelays) + '</li>')
+    }
+    if ($scInstallerFiles.Count -gt 0) { $qsFound += ('<li>ScreenConnect installer files in user folders: <strong>' + $scInstallerFiles.Count + '</strong>' + $(if ($qsInstallerLeft.Count) { ' (' + $qsInstallerLeft.Count + ' left in place by the technician)' } else { '' }) + '</li>') }
+    if ($scReviewFindings.Count -gt 0) { $qsFound += ('<li>Files that look like ScreenConnect and need a manual check: <strong>' + $scReviewFindings.Count + '</strong></li>') }
+    if ($scHistorical.Count -gt 0) { $qsFound += ('<li>Installed in the past, gone now: ' + $scHistorical.Count + ' install event(s)</li>') }
+}
+if ($qsCampaignHigh.Count -gt 0) { $qsFound += ('<li>Known attack campaign traces: <strong>' + $qsCampaignHigh.Count + '</strong></li>') }
+$qsFound += $(if ($qsOtherNames.Count -gt 0) { '<li>Other remote-access tools: ' + (Fmt ($qsOtherNames -join ', ')) + '</li>' } else { '<li>Other remote-access tools: none</li>' })
+
+# What was done in this run.
+$qsDone = @()
+if ($qsRemovalRan) {
+    $qsDone += ('<li>Removal: ' + @($qsRealEntries | Where-Object { [string](Get-Prop $_ 'Result') -eq 'Success' }).Count + ' step(s) done, ' + $qsProblems.Count + ' problem(s).</li>')
+    if ($qsZip.Count -gt 0 -and [string](Get-Prop $qsZip[0] 'Result') -eq 'Success') {
+        $qsDone += ('<li>Quarantined files are kept in <code>' + (Fmt (Get-Prop $qsZip[0] 'Target')) + '</code> (checked against their SHA-256).</li>')
+    } elseif ($qsQuarantined.Count -gt 0) {
+        $why = if ($qsZip.Count -gt 0) { [string](Get-Prop $qsZip[0] 'Details') } else { '' }
+        $qsDone += ('<li>Quarantined files are in the quarantine folder, not zipped' + $(if ($why) { ': ' + (Fmt $why) } else { '.' }) + '</li>')
+    }
+} elseif ($RemovalManifest -or $removalManifestError) {
+    $qsDone += '<li>Removal: nothing was removed (dry run, declined or nothing to remove).</li>'
+} else {
+    $qsDone += '<li>Removal: not part of this run. Nothing was changed.</li>'
+}
+if ($persistenceData.Count -gt 0) {
+    $pRemoved = @(Get-Items (Get-Prop $persistenceData['Removal'] 'Actions') | Where-Object { [string](Get-Prop $_ 'Status') -eq 'Removed' }).Count
+    $qsDone += ('<li>Startup and persistence check: ' + (Fmt $pStatus) + $(if ($pRemoved) { ', ' + $pRemoved + ' item(s) removed' } else { '' }) + '.</li>')
+}
+if ($qsScanLines.Count -gt 0) { $qsDone += ('<li>Virus scans:' + (Format-QsList $qsScanLines 10) + '</li>') }
+elseif ($ScannersSkipped) { $qsDone += '<li>Virus scans: skipped in this run.</li>' }
+else { $qsDone += '<li>Virus scans: not part of this run.</li>' }
+if ($AVUninstall -and $avData -and $avData.Results) { $qsDone += ('<li>Antivirus uninstallers opened: ' + @($avData.Results).Count + '</li>') }
+if ($qsDiffVerdict) {
+    $diffWords = switch ($qsDiffVerdict) { 'CLEAN' { 'nothing came back' } 'RESURRECTION' { 'something came back' } 'INCOMPLETE' { 'incomplete, could not be fully checked' } 'UNAVAILABLE' { 'not available' } default { $qsDiffVerdict } }
+    $qsDone += ('<li>Before/after check: ' + (Fmt $diffWords) + '.</li>')
+}
+
+# What the technician still has to do.
+$qsTodo = @()
+if ($qsDiffVerdict -eq 'RESURRECTION') { $qsTodo += '<li><strong>Something put ScreenConnect back.</strong> Look at "Before/after snapshot diff" below to see what came back, remove what reinstalls it, then run Part 2 again.</li>' }
+if ($isAdmin -is [bool] -and -not $isAdmin) { $qsTodo += '<li>Run the scan again as administrator. This scan could not see everything.</li>' }
+if ($qsActive.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += '<li>Confirm each relay host above belongs to the client. If one does not, it is an intruder: run <strong>Part 2 (Offline)</strong> to remove it.</li>' }
+if ($scInstallerFiles.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += ('<li>' + $scInstallerFiles.Count + ' ScreenConnect installer file(s) are in user folders. <strong>Part 2 (Offline)</strong> offers to quarantine them; leave a file only if you know it is legitimate.</li>') }
+if ($qsRenamed.Count -gt 0) { $qsTodo += ('<li>Remove the renamed copy by hand: stop and delete the service, end the process, quarantine the program:' + (Format-QsList $qsRenamed) + '</li>') }
+if ($qsReviewPaths.Count -gt 0) { $qsTodo += ('<li>Check these files by hand (not removed automatically):' + (Format-QsList $qsReviewPaths) + '</li>') }
+if ($qsProblems.Count -gt 0) { $qsTodo += ('<li>' + $qsProblems.Count + ' removal step(s) did not work. See "Removed and quarantined items" below.</li>') }
+if ($qsUnverified.Count -gt 0) { $qsTodo += ('<li>' + $qsUnverified.Count + ' copy/copies could not be confirmed as ScreenConnect and were left installed. Check them by hand.</li>') }
+if ($qsDeferred.Count -gt 0 -and $qsResumed.Count -eq 0) { $qsTodo += '<li>Restart the PC. Some files were in use; the removal finishes by itself after the restart.</li>' }
+if ($qsCampaignHigh.Count -gt 0) { $qsTodo += '<li>Known attack campaign traces were found. Read "Known ScreenConnect campaign" below.</li>' }
+if ($scParseIssues.Count -gt 0) { $qsTodo += ('<li>' + $scParseIssues.Count + ' item(s) could not be read fully. See "Parse problems" below.</li>') }
+if ($failedCoverage.Count -gt 0) { $qsTodo += ('<li>' + $failedCoverage.Count + ' check(s) could not run. See "Detection scan coverage" below.</li>') }
+if ($qsDiffVerdict -eq 'INCOMPLETE' -or $qsDiffVerdict -eq 'UNAVAILABLE') { $qsTodo += '<li>The before/after check is incomplete, so a clean result is not proven. See the snapshot diff below.</li>' }
+if ($qsThreats -gt 0) { $qsTodo += ('<li>The virus scans found ' + $qsThreats + ' threat(s). Check what each scanner did with them (below).</li>') }
+if ($qsScansNotDone.Count -gt 0) { $qsTodo += ('<li>These scans did not complete: ' + (Fmt ($qsScansNotDone -join ', ')) + '. Treat them as not done.</li>') }
+if ($ScannersSkipped -and $qsScanLines.Count -eq 0) { $qsTodo += '<li>No virus scan was done. Run <strong>Part 3 (Online)</strong> when the PC can go online.</li>' }
+if ($pStatus -and $persistenceData.Count -gt 0 -and $pStatus -notin @('Complete', 'Completed')) { $qsTodo += ('<li>The startup and persistence check is "' + (Fmt $pStatus) + '". See "Persistence review" below.</li>') }
+if ($AVUninstall -and $avData -and $avData.Results) { $qsTodo += '<li>Make sure the PC has working antivirus before you leave.</li>' }
+if ($qsRemovalRan -and $qsQuarantined.Count -gt 0) { $qsTodo += '<li>Reset the passwords that may have been exposed (checklist under "Removed and quarantined items").</li>' }
+if ($qsTodo.Count -eq 0) { $qsTodo += '<li class="qs-none">Nothing else to do.</li>' }
+
+$quickSummaryHtml = @"
+<section id="quick-summary" class="quick-summary">
+  <h2>Quick summary</h2>
+  <div class="qs-verdict $qsVerdictClass">$(Fmt $qsVerdict)</div>
+  <div class="qs-grid">
+    <div class="qs-box"><h3>What was found</h3><ul>$($qsFound -join '')</ul></div>
+    <div class="qs-box"><h3>What was done</h3><ul>$($qsDone -join '')</ul></div>
+  </div>
+  <div class="qs-box qs-todo"><h3>What you still need to do</h3><ul>$($qsTodo -join '')</ul></div>
+  <p class="muted">This is the short version for the technician. All the data is below. <a href="#all-details">Go to all technician details</a></p>
+</section>
+<h2 id="all-details" class="details-divider">Technician details (all data)</h2>
+"@
+
 $titleText = "Remote Access Investigation Report"
 if (-not [string]::IsNullOrWhiteSpace([string]$computerName)) {
     $titleText = "Remote Access Investigation Report - $computerName"
@@ -1413,6 +1611,7 @@ $css
 <body>
 $headerHtml
 <main>
+$quickSummaryHtml
 $summaryHtml
 $persistenceSectionHtml
 $powerRepairSectionHtml

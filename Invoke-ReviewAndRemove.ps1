@@ -447,7 +447,15 @@ $confirmed = $false
 $skipInstallerIdx = @()
 do {
     if ($selectMode) { Write-Host 'Remove the instances that are NOT kept? [y/N]' -NoNewline } else { Write-Host 'Remove all detected ScreenConnect instances? [y/N]' -NoNewline }
-    $answer = ConvertFrom-RemoveAnswer -Text ([string](Read-Host)) -InstallerCount $installerFiles.Count
+    $response = [string](Read-Host)
+    # The GUI's explicit Skip quarantine records the choice. Closing the dialog sends plain n.
+    if ($response -ceq 'n keep' -and $removeInstances.Count -eq 0 -and $installerFiles.Count -gt 0) {
+        $leftInstallerFiles = @($installerFiles)
+        Save-KeptInstances -Dir $WorkDir
+        Write-Line 'Quarantine skipped. Recorded in kept-instances.json.' 'Green'
+        Exit-Review -Code 0
+    }
+    $answer = ConvertFrom-RemoveAnswer -Text $response -InstallerCount $installerFiles.Count
     if (-not $answer.Ok -and $answer.Message) { Write-Line ("  " + $answer.Message) 'Red' }
 } while (-not $answer.Ok)
 $confirmed = [bool]$answer.Confirmed

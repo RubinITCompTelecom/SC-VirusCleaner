@@ -20,7 +20,7 @@ function Write-Log { param($Message,$Level) }
 function Write-Section { param($Message) }
 function Get-PlanInstanceId { param($Instance) 'fixture' }
 function Expand-Env { param($Path) $Path }
-function Test-ScreenConnectInstance { param($Instance) [pscustomobject]@{Verified=$true;Reasons=@();Notes=@()} }
+function Test-ScreenConnectInstance { param($Instance) [pscustomobject]@{Verified=$true;SignatureVerified=$true;Reasons=@();Notes=@()} }
 function Get-VerifiedUninstallEntry { param($RegistryKeyPath,$VerifiedInstallDir,$InstanceId) $script:Entry }
 function Get-UninstallEntriesForInstance { param($InstanceIdentifier) $script:Entry }
 function Run-VendorUninstaller { param($UninstallEntry,$InstanceId,$InstallDir) $null }
@@ -36,7 +36,7 @@ function Get-SafeInstanceFileStem { param($InstanceId) 'fixture' }
 function Get-SafeInstanceDirectoryName { param($InstanceId) 'fixture' }
 function Get-Sha256Hex { param($Text) '0123456789abcdef' }
 function Get-Sha256File { param($Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-function Get-PathIdentityHash { param($Path) if ($script:BadIdentity -and $Path -like '*quarantine*') { 'BAD' } else { 'FIXTURE_IDENTITY' } }
+function Get-PathIdentityHash { param($Path, [ref]$FileHashes) if ($script:BadIdentity -and $Path -like '*quarantine*') { 'BAD' } else { 'FIXTURE_IDENTITY' } }
 function Protect-QuarantinePathAcl { param($Path) if ($script:BadAcl) { throw 'mock ACL failure' }; [void]$script:Calls.Add('ProtectAcl') }
 function Move-Item {
     param($LiteralPath,$Destination,[switch]$Force,$ErrorAction)

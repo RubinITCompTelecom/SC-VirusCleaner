@@ -29,17 +29,14 @@ function Check { param([bool]$Ok,[string]$Message) if (-not $Ok) { throw $Messag
 $script:Response = [pscustomobject]@{Value='continue'}; $script:InitCalls = 0
 Start-Run Online
 Check ($script:InitCalls -eq 1 -and $script:BoundPrior -eq $script:Prior) 'Continue uses the completed Offline run'
-Check (($script:Buttons.Text -join '|') -ceq 'Continue Offline run|Start separate scans|Cancel') 'buttons clearly name both choices and Cancel'
+Check (($script:Buttons.Text -join '|') -ceq 'Continue scan|Cancel') 'buttons offer only Continue scan and Cancel'
+Check ($script:Message.Contains('Continuing it online is the default thing to do after the first Offline scan')) 'prompt states continuing online is the default after Offline'
 Check ($script:Message.Contains('The updated report is shared at the end.')) 'continuation explains sharing when ticked'
-Check ($script:Message.Contains('Leave Offline results unchanged. No combined report or upload.')) 'separate scans explain the report consequence'
-Check ($script:Message.Contains('Neither repeats ScreenConnect detection or removal.') -and $script:Message.Contains('KVRT can run again.')) 'prompt explains completed cleanup and optional scanner reruns'
+Check ($script:Message.Contains('ScreenConnect detection and removal are not repeated.') -and $script:Message.Contains('KVRT can run again.')) 'prompt explains completed cleanup and optional scanner reruns'
 $ui.CbShare.IsChecked = $false
 Start-Run Online
 Check ($script:Message.Contains('The updated report stays local because sharing is unticked.')) 'unticked sharing has its own explanation'
-$script:Response = [pscustomobject]@{Value='new'}; $script:InitCalls = 0
-Start-Run Online
-Check ($script:InitCalls -eq 1 -and $null -eq $script:BoundPrior) 'separate scans do not bind the Offline run'
-foreach ($choice in @($null,'cancel','unexpected')) {
+foreach ($choice in @($null,'cancel','new','unexpected')) {
     $script:Response = $(if ($null -eq $choice) { $null } else { [pscustomobject]@{Value=$choice} })
     $script:InitCalls = 0
     Start-Run Online

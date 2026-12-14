@@ -40,12 +40,12 @@ Check 'annotator is only reachable after a successful upload' ($uploaderSource.L
 Check 'guided launcher passes the report path to the uploader' $startSource.Contains('-ReportHtml') $startSource
 Check 'cleanup runner passes the report path to the uploader' $cleanupSource.Contains('-ReportHtml') $cleanupSource
 $guidedUpload = $startSource.IndexOf(' -ReportHtml ')
-$guidedCopy = $startSource.IndexOf('Copy-Item -LiteralPath')
+$guidedCopy = $startSource.IndexOf('Publish-SccReportCopies')
 $guidedOpen = $startSource.IndexOf('start "" "!SCC_RUN_ROOT!\report.html"')
 Check 'guided report is copied after the upload finishes' ($guidedUpload -ge 0 -and $guidedCopy -gt $guidedUpload) 'Report copy must follow the uploader invocation'
 Check 'guided report opens after the upload finishes' ($guidedUpload -ge 0 -and $guidedOpen -gt $guidedUpload) 'Browser must open the final annotated report'
 $directUpload = $cleanupSource.IndexOf('Invoke-ChildScript -ScriptPath $uploadScript')
-$directCopy = $cleanupSource.IndexOf('Copy-Item -LiteralPath $reportHtml')
+$directCopy = $cleanupSource.IndexOf('Publish-SccReportCopies -ReportPath $reportHtml')
 $directOpen = $cleanupSource.IndexOf('Start-Process -FilePath $reportHtml')
 Check 'direct report is copied after the upload finishes' ($directUpload -ge 0 -and $directCopy -gt $directUpload) 'Report copy must follow the uploader invocation'
 Check 'direct report opens after the upload finishes' ($directUpload -ge 0 -and $directOpen -gt $directUpload) 'Browser must open the final annotated report'
@@ -427,6 +427,9 @@ try {
         foreach ($name in @('New-InvestigationReport.ps1', 'Submit-ConnectWiseReport.ps1')) {
             Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $guidedDir $name)
         }
+        # The stage publishes the Desktop and backup copies through this module.
+        $null = New-Item -ItemType Directory -Path (Join-Path $guidedDir 'tools') -Force
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\ReportCopies.psm1') -Destination (Join-Path $guidedDir 'tools\ReportCopies.psm1')
         $srvGuided = Start-MicroBinServer -Mode 'success'
         $guidedUrl = 'http://127.0.0.1:' + $srvGuided.Port
         [System.IO.File]::WriteAllText((Join-Path $guidedDir 'microbin-url.txt'), $guidedUrl)
@@ -467,6 +470,7 @@ try {
             $processInfo.RedirectStandardOutput = $true
             $processInfo.RedirectStandardError = $true
             $processInfo.EnvironmentVariables['PSModulePath'] = 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
+            $processInfo.EnvironmentVariables['SCC_DP0'] = ($guidedDir.TrimEnd('\') + '\')
             # A nonzero control verifies that the harness does not mask exits.
             $processInfo.Arguments = '/d /c exit 7'
             $statusProbe = [System.Diagnostics.Process]::Start($processInfo)
@@ -487,7 +491,10 @@ try {
             $guidedText = $stdoutTask.Result + $stderrTask.Result
             $guidedRc = $child.ExitCode
             Check 'Windows guided report stage exits successfully' ($guidedRc -eq 0) ('ExitCode=' + $guidedRc + "`n" + $guidedText)
-            $desktopHtmlPath = Join-Path $guidedDesktop 'report.html'
+            # The Desktop copy carries a readable name (PC + run start time); the backup has the same name.
+            $desktopHtml = @(Get-ChildItem -LiteralPath $guidedDesktop -Filter 'SC-VirusCleaner report - *.html' -File -ErrorAction SilentlyContinue)
+            $desktopHtmlPath = $(if ($desktopHtml.Count -eq 1) { $desktopHtml[0].FullName } else { Join-Path $guidedDesktop 'missing.html' })
+            Check 'Windows guided stage keeps a backup copy in Reports beside the run folder' ($desktopHtml.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path (Join-Path $guidedDir 'Reports') $desktopHtml[0].Name))) $guidedText
             $runHtmlPath = Join-Path $guidedRun 'report.html'
             Check 'Windows guided stage opens only the annotated report' (Test-Path -LiteralPath (Join-Path $guidedRun 'opened.marker')) $guidedText
             if (Test-Path -LiteralPath $desktopHtmlPath) {
