@@ -30,9 +30,16 @@ On the second, clean computer (never the computer that was taken over), get the 
 
 ## Steps
 
-### 1. Build the USB stick and download the offline tools
+### 1. Take the computer off the internet
 
-Do all of this on the second computer while it is online:
+On the computer that was taken over, unplug the network cable and turn Wi-Fi off. This cuts the scammer off
+right away.
+
+<!-- PICTURE NEEDED: step-1.png, the Wi-Fi button in the Windows quick settings, turned off, marked -->
+
+### 2. Build the USB stick and download the offline tools
+
+Do all of this on the second, clean computer while it is online:
 
 1. Click the downloaded zip file once, then click **Extract all** and **Extract**.
 2. Open the extracted **SC-VirusCleaner** folder and double-click **START-HERE-GUI**. When Windows asks for
@@ -40,21 +47,15 @@ Do all of this on the second computer while it is online:
 3. Pick **Stage tools only - download for later (needs internet)** and click **Start**.
 4. Wait until the green bar at the top says **Staging finished.** That downloads the offline tools and virus
    scanners into the **SC-VirusCleaner** folder without changing or cleaning anything on this second computer.
-5. Close the window, then copy the whole **SC-VirusCleaner** folder onto your USB stick.
+5. Close the window, copy the whole **SC-VirusCleaner** folder onto your USB stick, and plug the USB stick
+   and charger into the computer that was taken over.
 
 This puts the Kaspersky virus scanner (KVRT) onto the USB stick so **Offline** can scan for other malware on
 the taken-over computer while the internet is still off. It also downloads ESET Online Scanner into the same
 folder for later (ESET and Malwarebytes need internet, so those wait for **Online**). If you skip staging,
 **Offline** still removes ScreenConnect and just skips the offline virus scan.
 
-<!-- PICTURE NEEDED: step-1.png, File Explorer with the downloaded zip selected and the Extract all button marked -->
-
-### 2. Take the computer off the internet
-
-On the computer that was taken over, unplug the network cable and turn Wi-Fi off. This cuts the scammer off.
-Then plug in the USB stick and the charger.
-
-<!-- PICTURE NEEDED: step-2.png, the Wi-Fi button in the Windows quick settings, turned off, marked -->
+<!-- PICTURE NEEDED: step-2.png, File Explorer with the downloaded zip selected and the Extract all button marked -->
 
 ### 3. Open START-HERE-GUI
 
@@ -80,7 +81,7 @@ uses ScreenConnect, ask them which card is theirs and pick **Keep (this one is l
 
 ### 6. Confirm the removal
 
-Click the red **Remove** button. If you downloaded the offline tools in Step 1, the window will offer to run
+Click the red **Remove** button. If you downloaded the offline tools in Step 2, the window will offer to run
 the Kaspersky virus scan next; run it if you have time, or skip it and scan later when the computer is back
 online. If any other question is unclear, click **Skip**, **Skip all scans** or **Remove nothing**. Your IT
 person can do those parts later.
@@ -218,10 +219,11 @@ controlled by ...*.
 
 Assume the scammer can still get in, especially if you see the icon:
 
-1. **Stage tools on a separate, clean computer first**, not on the infected PC: run **Stage tools only** (or
-   `files\START-HERE.bat --stage`) on your own PC, then copy the whole folder to a USB stick. Do not go online
-   on the infected PC to download anything.
-2. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) before you plug the stick in.
+1. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) first so the scammer is cut
+   off right away.
+2. **Stage tools on a separate, clean computer**, not on the infected PC: run **Stage tools only** (or
+   `files\START-HERE.bat --stage`) on your own PC, copy the whole folder to a USB stick, and plug the stick
+   in. Do not go online on the infected PC to download anything.
 3. **Run Offline first.** Only reconnect and run **Online** once the Offline run has removed
    ScreenConnect.
 
@@ -254,15 +256,16 @@ same shape, replaces it without a new release.
 
 ### The usual job
 
-1. **Build the USB stick on a separate, clean computer first.** Download the release there, run **Stage tools
+1. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) first so the scammer is cut
+   off immediately.
+2. **Build the USB stick on a separate, clean computer.** Download the release there, run **Stage tools
    only** (or `files\START-HERE.bat --stage`) to pull the Sysinternals pack, KVRT and ESET into `files\tools\`,
-   and copy the whole `SC-VirusCleaner` folder onto a USB stick. Do not go online on the infected PC to
-   download anything.
-2. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) before plugging in the stick.
+   copy the whole `SC-VirusCleaner` folder onto a USB stick, and plug it into the infected PC. Do not go online
+   on the infected PC to download anything.
 3. Run **Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
    example the customer's own support agent). The confirmation lists them, with any ScreenConnect
    installer files from user folders as tick boxes (all ticked; untick a file to leave it in place).
-   Click the red **Remove** button to confirm. If KVRT was staged in step 1, Offline offers to run it next
+   Click the red **Remove** button to confirm. If KVRT was staged in step 2, Offline offers to run it next
    (missing KVRT is skipped; ESET and Malwarebytes wait for Online).
 
    ![Removal confirmation: REMOVE and KEEP per instance, installer files as tick boxes, one-click Remove](docs/images/gui-confirm-remove.png)
