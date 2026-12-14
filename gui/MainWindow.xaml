@@ -397,6 +397,8 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="BtnOpenRitRoot" Style="{StaticResource Button.Secondary}" Margin="0" Content="Open RIT-SCC folder" IsEnabled="False"
                   ToolTip="Every run's folder lives here (C:\RIT-SCC)" ToolTipService.ShowOnDisabled="True" ToolTipService.ShowDuration="20000"/>
+          <Button x:Name="BtnUpdate" Style="{StaticResource Button.Secondary}" Margin="8,0,0,0" Content="Get latest version"
+                  ToolTip="Checks GitHub for the newest SC-VirusCleaner release. If there is a newer one, it downloads it to Desktop\SC-VirusCleaner and opens it. Needs the internet; nothing is changed on this PC otherwise." ToolTipService.ShowDuration="20000"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -531,7 +533,7 @@
             <Button x:Name="BtnOpenRun" Style="{StaticResource Button.Secondary}" Content="Open run folder" IsEnabled="False"/>
             <Button x:Name="BtnRestart" Style="{StaticResource Button.Secondary}" Content="Restart this PC..." Visibility="Collapsed"/>
             <Button x:Name="BtnNewRun" Style="{StaticResource Button.Secondary}" Content="Start over" Visibility="Collapsed"/>
-            <Button x:Name="BtnContinueOnline" Style="{StaticResource Button.Primary}" Content="Continue online" Visibility="Collapsed"/>
+            <Button x:Name="BtnContinueOnline" Style="{StaticResource Button.Primary}" Content="Continue rest of the scan" Visibility="Collapsed"/>
           </WrapPanel>
         </Grid>
       </Grid>

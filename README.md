@@ -97,8 +97,10 @@ your desktop.
 
 - Change your passwords, starting with email and banking. The scammer may have seen them. The report ends with a
   list of what to reset.
-- When the computer is back on the internet, click **Continue online**, then **Continue scan**. This runs
-  antivirus scans for anything else the scammer left.
+- Click **Continue rest of the scan**, then **Continue rest of the scan** again. The window then asks you to put
+  the computer back on the internet; do that and click **It is online - continue**. This runs antivirus scans for
+  anything else the scammer left.
+- To get the newest version of the tool, click **Get latest version** at the top of the window (needs the internet).
 - Ask your IT person about Remote Access Tool Blocker, so the scammer can't talk you into installing another program
   like this. The **Get the blocker** button in the window links to it.
 
@@ -275,7 +277,7 @@ same shape, replaces it without a new release.
 4. When asked to open the review windows, choose **Open the review windows** and go through them (see below).
 5. Read the report. It opens by itself and a copy is left on the Desktop, named after the PC and the
    date and time of the run.
-6. **Reconnect** and press **Continue online** (next to **Start over**), or run **Online** from the start screen. Click **Continue scan** (the default next step after the first Offline scan) and run the scanners you want.
+6. Press **Continue rest of the scan** (next to **Start over**), or run **Online** from the start screen. Click **Continue rest of the scan** (the default next step after the first Offline scan). The window then asks you to **put the machine online now**: reconnect it and click **It is online - continue**, then run the scanners you want.
    If *Share the sanitized report* is ticked (it is by default), the report is shared at the end and the
    link appears in the window and in the report. Untick it and nothing is uploaded.
 
