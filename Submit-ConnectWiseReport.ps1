@@ -127,7 +127,6 @@ function New-SafeFileRecord {
         SHA256          = Convert-ReportScalar (Get-Field $File 'SHA256')
         SignatureStatus = Convert-ReportScalar (Get-Field $File 'SignatureStatus')
         SignerSubject   = Convert-ReportScalar (Get-Field $File 'SignerSubject')
-        SignerThumbprint = Convert-ReportScalar (Get-Field $File 'SignerThumbprint')
     }
 }
 
@@ -266,6 +265,7 @@ function New-SafeInstanceRecord {
     return [ordered]@{
         Identifier          = Convert-ReportScalar (Get-Field $Instance 'Identifier')
         Thumbprint          = Convert-ReportScalar (Get-Field $Instance 'Identifier')
+        SignerThumbprint    = Convert-ReportScalar (Get-Field (Get-Field $Instance 'SignatureDetails') 'SignerThumbprint')
         RelayHost           = Convert-ReportScalar (Get-Field $Instance 'RelayHost')
         RelayPort           = Convert-ReportScalar (Get-Field $Instance 'RelayPort')
         SessionType         = Convert-ReportScalar (Get-Field $Instance 'SessionType')

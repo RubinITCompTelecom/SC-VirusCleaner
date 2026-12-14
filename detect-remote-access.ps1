@@ -627,7 +627,6 @@ function Get-FileFacts {
             $f.SignerNotAfterUtc = $cert.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
         }
     } catch {
-        $f.SignatureStatus = 'Unreadable'
         $f.SignatureStatusMessage = $_.Exception.Message
     }
     return $f
@@ -1203,6 +1202,7 @@ function Get-ScInstanceWarnings {
     if ($Instance.File) {
         $file = $Instance.File
         $exe = $file.Path
+        $message = $Instance.SignatureDetails.SignatureStatusMessage
         switch ([string]$file.SignatureStatus) {
             'HashMismatch' { Add-W 'High' 'TamperedBinary' 'The executable hash does not match its signature.' }
             'NotSigned' { Add-W 'Review' 'UnsignedBinary' 'The main executable has no signature.' }
@@ -1212,8 +1212,8 @@ function Get-ScInstanceWarnings {
                 }
             }
             default {
-                if ($file.SignatureStatus) {
-                    Add-W 'Review' 'SignatureNotTrusted' ("Signature check: $($file.SignatureStatus). $($file.SignatureStatusMessage)")
+                if ($file.SignatureStatus -or $message) {
+                    Add-W 'Review' 'SignatureNotTrusted' ("Signature check: $($file.SignatureStatus) $message")
                 }
             }
         }
@@ -1873,6 +1873,16 @@ function Invoke-ScreenConnectModule {
             try {
                 $slot.InstallDirCreatedUtc = (Get-Item -LiteralPath $slot.InstallDir).CreationTimeUtc.ToString("yyyy-MM-dd HH:mm:ss")
             } catch { }
+        }
+    }
+
+    # Removal stringifies File as path evidence. Keep review metadata out of it.
+    foreach ($slot in $instances.Values) {
+        if (-not $slot.File) { continue }
+        $slot.SignatureDetails = [ordered]@{}
+        foreach ($field in 'SignatureStatusMessage','SignerThumbprint','SignerIssuer','SignerNotBeforeUtc','SignerNotAfterUtc') {
+            $slot.SignatureDetails[$field] = $slot.File[$field]
+            $slot.File.Remove($field)
         }
     }
 
