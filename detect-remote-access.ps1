@@ -2506,7 +2506,16 @@ function Find-ScSessionResidue {
     $findings = New-Object System.Collections.ArrayList
     $read = $available = $failed = 0
     $truncated = $false
+    $seenRoots = @{}
+    $buffer = New-Object byte[] 65536
     foreach ($root in $Roots) {
+        # Reject relative, UNC and drive roots before any filesystem access.
+        if ($root -notmatch '^[A-Za-z]:[\\/]') { $failed++; continue }
+        try { $root = [IO.Path]::GetFullPath($root) } catch { $failed++; continue }
+        if ($root -eq [IO.Path]::GetPathRoot($root)) { $failed++; continue }
+        $key = $root.TrimEnd('\','/')
+        if ($seenRoots.ContainsKey($key)) { continue }
+        $seenRoots[$key] = $true
         if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds -or $findings.Count -ge $MaxFindings) {
             $truncated = $true
             break
@@ -2528,7 +2537,17 @@ function Find-ScSessionResidue {
             try {
                 $stream = [IO.File]::OpenRead($file.FullName)
                 try {
-                    $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash
+                    # Check the remaining time between reads, including inside a large transfer.
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    try {
+                        while (($size = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                            if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+                            [void]$sha.TransformBlock($buffer, 0, $size, $null, 0)
+                        }
+                        if ($truncated) { break }
+                        [void]$sha.TransformFinalBlock($buffer, 0, 0)
+                        $hash = [BitConverter]::ToString($sha.Hash).Replace('-', '')
+                    } finally { $sha.Dispose() }
                     if ($stream.Length -le 64KB -and $ScriptStrings) {
                         $stream.Position = 0
                         $reader = [IO.StreamReader]::new($stream)
