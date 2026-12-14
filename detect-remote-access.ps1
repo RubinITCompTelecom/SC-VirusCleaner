@@ -2496,6 +2496,64 @@ function Find-ScBinaryMetadataEvidence {
     return [PSCustomObject]@{ Findings = @($findings.ToArray()); Coverage = $cov }
 }
 
+function Find-ScSessionResidue {
+    # Only pass verified, dedicated session directories. Never copy file contents.
+    param([string[]]$Roots, [string[]]$ScriptStrings, [int]$BudgetSeconds = 8,
+          [int]$MaxFindings = 200, [int]$MaxEntriesPerRoot = 1000)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $findings = New-Object System.Collections.ArrayList
+    $read = $available = $failed = 0
+    $truncated = $false
+    foreach ($root in $Roots) {
+        if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds -or $findings.Count -ge $MaxFindings) {
+            $truncated = $true
+            break
+        }
+        try {
+            $dir = Get-Item -LiteralPath $root -Force -ErrorAction Stop
+            if (-not $dir.PSIsContainer -or -not (Test-ScLocalFileAvailable $dir)) { $failed++; continue }
+            $files = @(Get-ChildItem -LiteralPath $root -File -Force -ErrorAction Stop |
+                Select-Object -First ($MaxEntriesPerRoot + 1))
+            $available++
+        } catch { $failed++; continue }
+        $count = 0
+        foreach ($file in $files) {
+            if (++$count -gt $MaxEntriesPerRoot -or $findings.Count -ge $MaxFindings -or
+                $timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+            $read++
+            if (-not (Test-ScLocalFileAvailable $file)) { $failed++; continue }
+            $hit = $null
+            try {
+                $stream = [IO.File]::OpenRead($file.FullName)
+                try {
+                    $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash
+                    if ($stream.Length -le 64KB -and $ScriptStrings) {
+                        $stream.Position = 0
+                        $reader = [IO.StreamReader]::new($stream)
+                        try { $content = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                        $hit = $false
+                        foreach ($pattern in $ScriptStrings) {
+                            if ($pattern -and $content.IndexOf($pattern, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $true; break }
+                        }
+                    }
+                } finally { $stream.Dispose() }
+            } catch { $failed++; continue }
+            [void]$findings.Add([pscustomobject]@{
+                Path = $file.FullName; SizeBytes = $file.Length; Sha256 = $hash
+                CreatedUtc = $file.CreationTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                ModifiedUtc = $file.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                ScriptStringMatch = $hit
+            })
+        }
+    }
+    $coverage = [pscustomobject]@{
+        Collector = 'SessionResidue'; ItemsRead = $read; Limit = $MaxFindings; Truncated = $truncated
+        Status = if ($truncated) { 'Partial' } elseif (-not $available) { 'Unavailable' } elseif ($failed) { 'Partial' } else { 'Complete' }
+        Error = if (-not $Roots) { 'No verified session directories' } elseif ($failed) { "$failed unavailable files or directories" }
+    }
+    return [pscustomobject]@{ Findings = $findings.ToArray(); Coverage = $coverage }
+}
+
 function Get-ScApplicationActivity {
     <#
         Discovers registered ScreenConnect providers in the Application event

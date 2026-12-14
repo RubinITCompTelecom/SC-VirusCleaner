@@ -755,6 +755,20 @@ if ($scReviewFindings.Count -gt 0) {
 "@
 }
 
+$sessionFiles = @(Get-Items (Get-Prop (Get-Prop $scResult 'SessionEvidence') 'Files'))
+if ($sessionFiles.Count) {
+    $fileRows = foreach ($file in $sessionFiles) {
+        "<tr><td>$(Fmt (Get-Prop $file 'Path'))</td><td>$(Fmt (Get-Prop $file 'SizeBytes'))</td><td>$(Fmt (Get-Prop $file 'CreatedUtc'))</td><td>$(Fmt (Get-Prop $file 'ModifiedUtc'))</td><td>$(Fmt (Get-Prop $file 'Sha256'))</td><td>$(Fmt (Get-Prop $file 'ScriptStringMatch'))</td></tr>"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-session-files'><h2>ScreenConnect session files</h2>
+<p>Local review only. A file in a session directory does not establish who ran or transferred it.</p>
+<div class="table-scroll"><table class="data-table">
+<thead><tr><th>Path</th><th>Bytes</th><th>Created (UTC)</th><th>Modified (UTC)</th><th>SHA256</th><th>Campaign text match</th></tr></thead>
+<tbody>$($fileRows -join '')</tbody></table></div></section>
+"@
+}
+
 if ($scActivityEvents.Count -gt 0) {
     $aeRows = ''
     $aeShown = @($scActivityEvents | Select-Object -First 100)
