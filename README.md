@@ -34,21 +34,21 @@ Get the zip file from the [Releases page](../../releases/latest). Download it on
 On the second computer, click the zip file once, then click **Extract all** and **Extract**. Copy the
 **SC-VirusCleaner** folder from inside it onto your USB stick.
 
-<!-- PICTURE NEEDED: step-1.png, File Explorer with the downloaded zip selected and the Extract all button marked -->
+![File Explorer with the downloaded zip selected and the Extract all button marked](docs/images/step-1.png)
 
 ### 2. Take the computer off the internet
 
 On the computer that was taken over, unplug the network cable and turn Wi-Fi off. This cuts the scammer off.
 Then plug in the USB stick and the charger.
 
-<!-- PICTURE NEEDED: step-2.png, the Wi-Fi button in the Windows quick settings, turned off, marked -->
+![A drawing of the Windows quick settings with the Wi-Fi button marked, next to an unplugged network cable](docs/images/step-2.png)
 
 ### 3. Open START-HERE-GUI
 
 Open the **SC-VirusCleaner** folder on the USB stick and double-click **START-HERE-GUI**. When Windows asks for
 permission, click **Yes**.
 
-<!-- PICTURE NEEDED: step-3.png, the SC-VirusCleaner folder with the START-HERE-GUI file marked -->
+![The SC-VirusCleaner folder with the START-HERE-GUI file marked](docs/images/step-3.png)
 
 ### 4. Choose Offline and start
 
@@ -63,7 +63,7 @@ Each copy of ScreenConnect shows as a card, set to **Remove (quarantine, never d
 uses ScreenConnect, ask them which card is theirs and pick **Keep (this one is legitimate)** on it. Then click
 **Continue to removal**.
 
-<!-- PICTURE NEEDED: step-5.png, an Offline run with one ScreenConnect card, the Remove choice and the Continue to removal button marked -->
+![An Offline run with one ScreenConnect card, the Remove choice and the Continue to removal button marked](docs/images/step-5.png)
 
 ### 6. Confirm the removal
 
