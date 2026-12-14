@@ -229,6 +229,9 @@ try {
         return @()
     }
     $appOut = Get-ScApplicationActivity -MaxEventsPerProvider 10
+    Check 'activity hint alone does not establish a session layout' ($appOut.Coverage.UnparsedSessionEvents -eq 1 -and
+        $appOut.Events[0].Detail -eq 'Connected to relay' -and $appOut.Events[0].Activity -eq 'Connected' -and
+        $null -eq $appOut.Events[0].SessionAction -and $null -eq $appOut.Events[0].SessionUser -and $null -eq $appOut.Events[0].TransferredFiles)
     Check 'Get-ScApplicationActivity populates OldestEventReadUtc and NewestEventReadUtc' ($appOut.Coverage.OldestEventReadUtc -eq '2026-12-05 08:30:00' -and $appOut.Coverage.NewestEventReadUtc -eq '2026-12-05 08:30:00')
 
     # 10. System 7040 matches via Properties[3] (internal key) and tolerates null TimeCreated

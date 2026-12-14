@@ -2612,6 +2612,11 @@ function Get-ScApplicationActivity {
             RecordId   = $rid
             TimeUtc    = $tUtc
             Activity   = $act
+            # Activity is a keyword hint. Leave attribution unset until a
+            # client message layout is verified against captured examples.
+            SessionUser = $null
+            SessionAction = $null
+            TransferredFiles = $null
             ServiceName = $null
             Account    = $null
             Detail     = $msg
@@ -2662,6 +2667,7 @@ function Get-ScApplicationActivity {
     $status = if ($errors.Count -gt 0 -and $examined -eq 0) { 'Unavailable' } elseif ($truncated -or $errors.Count -gt 0) { 'Partial' } else { 'Complete' }
     $cov = [PSCustomObject]@{
         Collector          = 'EventLog:Application/ScreenConnect'
+        UnparsedSessionEvents = @($events | Where-Object { $_.EventId -in 100,101,200,201 -and -not $_.SessionAction }).Count
         Status             = $status
         Limit              = $MaxEventsPerProvider
         EventsRead         = $examined

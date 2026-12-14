@@ -797,7 +797,10 @@ if ($scScanCoverage.Count -gt 0) {
         $range = if ($oldest -or $newest) { "$oldest to $newest" } else { '' }
         $readCount = Get-Prop $cov 'ItemsRead'
         if ($null -eq $readCount) { $readCount = Get-Prop $cov 'EventsRead' }
-        $covRows += "<tr><td>$(Fmt (Get-Prop $cov 'Collector'))</td><td>$(Fmt (Get-Prop $cov 'Status'))</td><td>$(Fmt $readCount)</td><td>$(Fmt (Get-Prop $cov 'Truncated'))</td><td>$(Fmt $range)</td><td>$(Fmt (Get-Prop $cov 'Error'))</td></tr>`n"
+        $note = [string](Get-Prop $cov 'Error')
+        $unparsed = Get-Prop $cov 'UnparsedSessionEvents'
+        if ($unparsed) { $note = "$note Session events without verified details: $unparsed. Activity labels are keyword hints.".Trim() }
+        $covRows += "<tr><td>$(Fmt (Get-Prop $cov 'Collector'))</td><td>$(Fmt (Get-Prop $cov 'Status'))</td><td>$(Fmt $readCount)</td><td>$(Fmt (Get-Prop $cov 'Truncated'))</td><td>$(Fmt $range)</td><td>$(Fmt $note)</td></tr>`n"
     }
     $scSectionHtml += @"
 <section id='screenconnect-coverage'><h2>Detection scan coverage</h2>
