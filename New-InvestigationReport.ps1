@@ -485,7 +485,7 @@ function Build-InstanceHtml {
     $warningsHtml = ''
     foreach ($wn in @(Get-Items (Get-Prop $inst 'Warnings'))) {
         $lvl = [string](Get-Prop $wn 'Level')
-        $label = if ($lvl -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK THIS' }
+        $label = if ((Get-Prop $wn 'Code') -eq 'TamperedBinary') { 'SIGNATURE HASH MISMATCH' } elseif ($lvl -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK THIS' }
         $cls = if ($lvl -eq 'High') { 'relay-missing' } else { 'relay-present' }
         $warningsHtml += "<div class='relay-box $cls'><div class='relay-label'>$label</div><div class='relay-sub'>$(Fmt (Get-Prop $wn 'Text'))</div></div>"
     }
@@ -546,6 +546,11 @@ function Build-InstanceHtml {
         $fileRows += Row 'Product name' (Get-Prop $file 'ProductName')
         $fileRows += Row 'Company name' (Get-Prop $file 'CompanyName')
         $fileRows += Row 'Signer' (Get-Prop $file 'SignerSubject')
+        $fileRows += Row 'Certificate thumbprint' (Get-Prop $file 'SignerThumbprint')
+        $fileRows += Row 'Certificate issuer' (Get-Prop $file 'SignerIssuer')
+        $fileRows += Row 'Certificate valid from (UTC)' (Get-Prop $file 'SignerNotBeforeUtc')
+        $fileRows += Row 'Certificate valid until (UTC)' (Get-Prop $file 'SignerNotAfterUtc')
+        $fileRows += Row 'Signature details' (Get-Prop $file 'SignatureStatusMessage')
         $fileRows += Row 'SHA-256' (Get-Prop $file 'Sha256')
         $fileRows += Row 'Created (UTC)' (Get-Prop $file 'CreatedUtc')
         $fileRows += Row 'Modified (UTC)' (Get-Prop $file 'ModifiedUtc')

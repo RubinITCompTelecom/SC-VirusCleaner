@@ -127,6 +127,7 @@ function New-SafeFileRecord {
         SHA256          = Convert-ReportScalar (Get-Field $File 'SHA256')
         SignatureStatus = Convert-ReportScalar (Get-Field $File 'SignatureStatus')
         SignerSubject   = Convert-ReportScalar (Get-Field $File 'SignerSubject')
+        SignerThumbprint = Convert-ReportScalar (Get-Field $File 'SignerThumbprint')
     }
 }
 

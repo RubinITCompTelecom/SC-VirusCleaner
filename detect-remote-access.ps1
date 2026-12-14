@@ -599,6 +599,8 @@ function Get-FileFacts {
         CreatedUtc = $null; ModifiedUtc = $null
         FileVersion = $null; ProductName = $null; CompanyName = $null
         Sha256 = $null; SignatureStatus = $null; SignerSubject = $null
+        SignatureStatusMessage = $null; SignerThumbprint = $null; SignerIssuer = $null
+        SignerNotBeforeUtc = $null; SignerNotAfterUtc = $null
     }
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $f }
     $f.Exists = $true
@@ -615,8 +617,19 @@ function Get-FileFacts {
     try {
         $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
         $f.SignatureStatus = $sig.Status.ToString()
-        if ($sig.SignerCertificate) { $f.SignerSubject = $sig.SignerCertificate.Subject }
-    } catch { }
+        $f.SignatureStatusMessage = $sig.StatusMessage
+        $cert = $sig.SignerCertificate
+        if ($cert) {
+            $f.SignerSubject = $cert.Subject
+            $f.SignerThumbprint = $cert.Thumbprint
+            $f.SignerIssuer = $cert.Issuer
+            $f.SignerNotBeforeUtc = $cert.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+            $f.SignerNotAfterUtc = $cert.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+        }
+    } catch {
+        $f.SignatureStatus = 'Unreadable'
+        $f.SignatureStatusMessage = $_.Exception.Message
+    }
     return $f
 }
 
@@ -1177,7 +1190,8 @@ function Test-ScHostInList {
 function Get-ScInstanceWarnings {
     <#
         Facts about one instance that point at an intruder. Level High = a
-        published campaign indicator matched; Level Review = a sign worth a
+        published campaign indicator matched or a signature hash failed.
+        Level Review = a sign worth a
         look, not proof (the customer's own IT can use an IP address relay).
         Never changes the instance or the removal decision.
     #>
@@ -1186,7 +1200,31 @@ function Get-ScInstanceWarnings {
     function Add-W { param($Level, $Code, $Text) [void]$w.Add([PSCustomObject]@{ Level = $Level; Code = $Code; Text = $Text }) }
 
     $exe = $null
-    if ($Instance.File) { $exe = $Instance.File.Path }
+    if ($Instance.File) {
+        $file = $Instance.File
+        $exe = $file.Path
+        switch ([string]$file.SignatureStatus) {
+            'HashMismatch' { Add-W 'High' 'TamperedBinary' 'The executable hash does not match its signature.' }
+            'NotSigned' { Add-W 'Review' 'UnsignedBinary' 'The main executable has no signature.' }
+            'Valid' {
+                if ($file.SignerSubject -notmatch '(?:^|,\s*)(?:CN|O)="?ConnectWise(?:\s*(?:,|\\,)?\s*LLC)?"?(?:,|$)') {
+                    Add-W 'Review' 'NonConnectWiseSigner' 'The valid signer differs from ConnectWise. On-premises servers can sign with their own certificate. Check the signer with the owner.'
+                }
+            }
+            default {
+                if ($file.SignatureStatus) {
+                    Add-W 'Review' 'SignatureNotTrusted' ("Signature check: $($file.SignatureStatus). $($file.SignatureStatusMessage)")
+                }
+            }
+        }
+    }
+    if ($Instance.RelayHost -match '(^|\.)xn--[^.]+') {
+        Add-W 'Review' 'PunycodeRelay' 'The relay uses an encoded international domain name. Verify the spelling with the owner.'
+    }
+    $ports = if ($Indicators.usualRelayPorts) { $Indicators.usualRelayPorts } else { 443, 8041 }
+    if ($Instance.RelayPort -and $ports -notcontains [string]$Instance.RelayPort) {
+        Add-W 'Review' 'UnusualPort' ("Check the unusual relay port $($Instance.RelayPort) with the owner.")
+    }
     $ids = @(Get-ScHexIds @([string]$Instance.Identifier, [string]$Instance.ServiceName, [string]$Instance.ServiceDisplayName,
                             [string]$Instance.ServiceImagePath, [string]$Instance.InstallDir, [string]$Instance.MainExe, [string]$exe))
     if ($Instance.Identifier -and $ids -notcontains ([string]$Instance.Identifier).ToLowerInvariant()) { $ids += ([string]$Instance.Identifier).ToLowerInvariant() }
@@ -3239,7 +3277,8 @@ try {
             Write-Host ""
             Write-Host ("  Instance: {0}" -f $(if ($i.Identifier) { $i.Identifier } else { $i.Key })) -ForegroundColor White
             foreach ($wn in @($i.Warnings)) {
-                $line = "    {0}: {1}" -f $(if ($wn.Level -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK' }), $wn.Text
+                $label = if ($wn.Code -eq 'TamperedBinary') { 'SIGNATURE HASH MISMATCH' } elseif ($wn.Level -eq 'High') { 'KNOWN CAMPAIGN INDICATOR' } else { 'CHECK' }
+                $line = "    {0}: {1}" -f $label, $wn.Text
                 Write-Host $line -ForegroundColor $(if ($wn.Level -eq 'High') { 'Red' } else { 'Yellow' })
                 [void]$script:LogLines.Add($line)
             }
@@ -3449,7 +3488,7 @@ try {
     Write-Host ("  Other target artifacts  : {0}" -f $otherCount) -ForegroundColor $(if ($otherCount -gt 0) { "Yellow" } else { "Green" })
     if ($campaign) {
         $hi = @($campaign.Findings | Where-Object { $_.Level -eq 'High' }).Count + @($scResult.Instances | ForEach-Object { @($_.Warnings) } | Where-Object { $_.Level -eq 'High' }).Count
-        Write-Host ("  Known campaign matches  : {0}" -f $hi) -ForegroundColor $(if ($hi -gt 0) { "Red" } else { "Green" })
+        Write-Host ("  High priority findings  : {0}" -f $hi) -ForegroundColor $(if ($hi -gt 0) { "Red" } else { "Green" })
     }
     if ($scResult -and @($scResult.ParseIssues).Count -gt 0) {
         Write-Host ("  PARSE PROBLEMS          : {0}  <-- needs attention" -f @($scResult.ParseIssues).Count) -ForegroundColor Red
