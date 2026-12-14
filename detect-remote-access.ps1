@@ -2101,6 +2101,8 @@ function Invoke-ScreenConnectModule {
             }
         }
 
+        # A readable secondary directory must not unlock a skipped primary.
+        if ($roots -notcontains $configDir) { continue }
         if ($slot.MainExe -and -not $slot.File) { $slot.File = Get-FileFacts $slot.MainExe }
 
         if ($slot.InstallDir -and -not $slot.InstallDirCreatedUtc) {

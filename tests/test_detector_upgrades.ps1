@@ -90,6 +90,12 @@ try {
     Check 'same-name config copies survive separately' (@($two.RawFilesSaved | Sort-Object -Unique).Count -eq 2 -and [IO.File]::ReadAllText($two.RawFilesSaved[0]) -eq '<configuration/>' -and [IO.File]::ReadAllText($two.RawFilesSaved[1]) -eq $xmlCfg)
     $fields = 'Key','Identifier','Renamed','ServiceName','ServiceImagePath','MainExe','File','InstallDir','UninstallRegistryKey','Processes'
     Check 'removal inputs unchanged' (($one.Instances | Select-Object $fields | ConvertTo-Json -Compress) -ceq ($two.Instances | Select-Object $fields | ConvertTo-Json -Compress))
+    $missing = Join-Path $tmp 'Absent\ScreenConnect Client (0123456789abcdef)'
+    $service = @{ Name='ScreenConnect Client (0123456789abcdef)'; PathName=('"'+$missing+'\ScreenConnect.ClientService.exe"') }
+    $serviceTarget = @{ pathPatterns=@($secondary); servicePatterns=@('ScreenConnect*') }
+    $orphan = Invoke-ScreenConnectModule -Services @($service) -Processes @() -UninstallEntries @() -Events @() -Target $serviceTarget
+    Check 'secondary config cannot supply primary binary facts' ($orphan.Instances[0].InstallDir -eq $missing -and
+        $orphan.Instances[0].RelayHost -eq 'relay.example.com' -and $null -eq $orphan.Instances[0].File)
     [IO.File]::WriteAllBytes((Join-Path $secondary 'large.config'), (New-Object byte[] 1MB))
     Check 'byte budget shared across roots' ((Invoke-ScreenConnectModule @fixture -Target $twoRoots).Instances[0].ConfigFiles.Count -eq 2)
     1..24 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $secondary "$_.config"), 'x') }
