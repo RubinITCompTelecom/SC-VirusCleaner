@@ -40,6 +40,26 @@ try {
     & (Join-Path $repo 'New-InvestigationReport.ps1') -FindingsJson $fj -OutputPath $html | Out-Null
     $text = [IO.File]::ReadAllText($html)
     if (-not $text.Contains('private&amp;file.ps1') -or -not $text.Contains($match[0].Sha256)) { throw 'Missing escaped evidence' }
+    # Structured fixtures exercise the report independently of client message formats.
+    $doc.ScreenConnect.SessionEvidence.Files += @(@{Path='C:\other\large.txt'})
+    $doc.ScreenConnect.ActivityEvents = @(
+        @{SessionUser='User<one>'; SessionAction='transfer'; Detail='Original & detail'
+          TransferredFiles=@('PRIVATE&FILE.ps1','large.txt','C:\other\large.txt','C:\elsewhere\large.txt','<bad>.txt')},
+        @{Activity='Legacy hint'; Detail='Unparsed message'}
+    )
+    [IO.File]::WriteAllText($fj, ($doc | ConvertTo-Json -Depth 10))
+    & (Join-Path $repo 'New-InvestigationReport.ps1') -FindingsJson $fj -OutputPath $html | Out-Null
+    $text = [IO.File]::ReadAllText($html)
+    foreach ($expected in 'User&lt;one&gt;','<td>transfer</td>','Original &amp; detail','&lt;bad&gt;.txt','Legacy hint','Unparsed message',
+        'PRIVATE&amp;FILE.ps1 (same name on disk)','large.txt (2 same-name files on disk)',
+        'C:\other\large.txt (same path on disk)','C:\elsewhere\large.txt (no match in collected files)') {
+        if (-not $text.Contains($expected)) { throw "Missing activity detail: $expected" }
+    }
+    if ($text.Contains('<bad>') -or $text.Contains('User<one>')) { throw 'Unescaped transfer metadata' }
+    $doc.ScreenConnect.Remove('SessionEvidence')
+    [IO.File]::WriteAllText($fj, ($doc | ConvertTo-Json -Depth 10))
+    & (Join-Path $repo 'New-InvestigationReport.ps1') -FindingsJson $fj -OutputPath $html | Out-Null
+    if (-not [IO.File]::ReadAllText($html).Contains('large.txt (no session files collected)')) { throw 'Missing collection mistaken for a negative match' }
     Write-Host 'PASS: local session metadata, limits, coverage, escaped report'
 } finally {
     Remove-Item -LiteralPath $dir -Recurse -Force

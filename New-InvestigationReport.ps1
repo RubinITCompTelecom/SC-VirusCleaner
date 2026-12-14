@@ -758,8 +758,16 @@ if ($scReviewFindings.Count -gt 0) {
 }
 
 $sessionFiles = @(Get-Items (Get-Prop (Get-Prop $scResult 'SessionEvidence') 'Files'))
+$sessionPaths = @{}
+$sessionNames = @{}
 if ($sessionFiles.Count) {
     $fileRows = foreach ($file in $sessionFiles) {
+        $sessionPath = ([string](Get-Prop $file 'Path')).Replace('/', '\')
+        if ($sessionPath -and -not $sessionPaths.ContainsKey($sessionPath)) {
+            $sessionPaths[$sessionPath] = $true
+            $leaf = ($sessionPath -split '\\')[-1]
+            $sessionNames[$leaf] = 1 + [int]$sessionNames[$leaf]
+        }
         "<tr><td>$(Fmt (Get-Prop $file 'Path'))</td><td>$(Fmt (Get-Prop $file 'SizeBytes'))</td><td>$(Fmt (Get-Prop $file 'CreatedUtc'))</td><td>$(Fmt (Get-Prop $file 'ModifiedUtc'))</td><td>$(Fmt (Get-Prop $file 'Sha256'))</td><td>$(Fmt (Get-Prop $file 'ScriptStringMatch'))</td></tr>"
     }
     $scSectionHtml += @"
@@ -775,7 +783,23 @@ if ($scActivityEvents.Count -gt 0) {
     $aeRows = ''
     $aeShown = @($scActivityEvents | Select-Object -First 100)
     foreach ($ae in $aeShown) {
-        $aeRows += "<tr><td>$(Fmt (Get-Prop $ae 'TimeUtc'))</td><td>$(Fmt (Get-Prop $ae 'LogName'))</td><td>$(Fmt (Get-Prop $ae 'EventId'))</td><td>$(Fmt (Get-Prop $ae 'Activity'))</td><td>$(Fmt (Get-Prop $ae 'Detail'))</td></tr>`n"
+        $action = Get-Prop $ae 'SessionAction' (Get-Prop $ae 'Activity')
+        $user = Get-Prop $ae 'SessionUser'
+        $detail = Fmt (Get-Prop $ae 'Detail')
+        if ($user) { $detail += "<br>Session user: $(Fmt $user)" }
+        foreach ($transfer in @(Get-Items (Get-Prop $ae 'TransferredFiles'))) {
+            if ([string]::IsNullOrWhiteSpace($transfer)) { continue }
+            # Compare only collected metadata. Never open a path supplied by an event.
+            $targetPath = ([string]$transfer).Replace('/', '\')
+            $matchesOnDisk = [int]$sessionNames[$targetPath]
+            $note = if (-not $sessionPaths.Count) { 'no session files collected' }
+                    elseif ($sessionPaths.ContainsKey($targetPath)) { 'same path on disk' }
+                    elseif ($matchesOnDisk -eq 1) { 'same name on disk' }
+                    elseif ($matchesOnDisk -gt 1) { "$matchesOnDisk same-name files on disk" }
+                    else { 'no match in collected files' }
+            $detail += "<br>Transfer: $(Fmt $transfer) ($note)"
+        }
+        $aeRows += "<tr><td>$(Fmt (Get-Prop $ae 'TimeUtc'))</td><td>$(Fmt (Get-Prop $ae 'LogName'))</td><td>$(Fmt (Get-Prop $ae 'EventId'))</td><td>$(Fmt $action)</td><td>$detail</td></tr>`n"
     }
     $aeCapNote = if ($scActivityEvents.Count -gt $aeShown.Count) { " Showing the newest $($aeShown.Count) of $($scActivityEvents.Count) events; see findings.json for the full list." } else { '' }
     $scSectionHtml += @"
