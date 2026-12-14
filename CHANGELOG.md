@@ -2,6 +2,14 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.13-beta.13] - 2026-12-14 - ScreenConnect detection review
+
+- Read configuration files from matching installation and data folders under shared limits. Preserve both raw copies when filenames match.
+- Review hidden and surviving installer records, certificate and relay warnings, installer identity, ClickOnce and SafeBoot registrations. Removal eligibility stays unchanged.
+- Show a local snapshot of running child processes. Exclude process lineage and session evidence from ConnectWise and MicroBin.
+- Merge indicator campaigns by name. Older single-campaign files still work.
+- Live Windows client acceptance remains pending. Automatic session directory scanning and structured event parsing await verified client evidence. The authorized-instance list is deferred.
+
 ## [1.8.13-beta.12] - 2026-12-14 - Continue rest of the scan, put-the-machine-online popup, Get latest version button
 
 - GUI: the continue button after an Offline run (and the button in its confirmation) now reads **Continue rest of the scan**. After you click it, a popup asks you to **put the machine online now** (**It is online - continue** / Cancel; closing it starts nothing).
