@@ -35,7 +35,7 @@ On the second, clean computer (never the computer that was taken over), get the 
 On the computer that was taken over, unplug the network cable and turn Wi-Fi off. This cuts the scammer off
 right away.
 
-<!-- PICTURE NEEDED: step-1.png, the Wi-Fi button in the Windows quick settings, turned off, marked -->
+![A drawing of the Windows quick settings with the Wi-Fi button marked, next to an unplugged network cable](docs/images/step-1.png)
 
 ### 2. Build the USB stick and download the offline tools
 
@@ -55,14 +55,14 @@ the taken-over computer while the internet is still off. It also downloads ESET 
 folder for later (ESET and Malwarebytes need internet, so those wait for **Online**). If you skip staging,
 **Offline** still removes ScreenConnect and just skips the offline virus scan.
 
-<!-- PICTURE NEEDED: step-2.png, File Explorer with the downloaded zip selected and the Extract all button marked -->
+![File Explorer with the downloaded zip selected and the Extract all button marked](docs/images/step-2.png)
 
 ### 3. Open START-HERE-GUI
 
 Open the **SC-VirusCleaner** folder on the USB stick and double-click **START-HERE-GUI**. When Windows asks for
 permission, click **Yes**.
 
-<!-- PICTURE NEEDED: step-3.png, the SC-VirusCleaner folder with the START-HERE-GUI file marked -->
+![The SC-VirusCleaner folder with the START-HERE-GUI file marked](docs/images/step-3.png)
 
 ### 4. Choose Offline and start
 
@@ -77,7 +77,7 @@ Each copy of ScreenConnect shows as a card, set to **Remove (quarantine, never d
 uses ScreenConnect, ask them which card is theirs and pick **Keep (this one is legitimate)** on it. Then click
 **Continue to removal**.
 
-<!-- PICTURE NEEDED: step-5.png, an Offline run with one ScreenConnect card, the Remove choice and the Continue to removal button marked -->
+![An Offline run with one ScreenConnect card, the Remove choice and the Continue to removal button marked](docs/images/step-5.png)
 
 ### 6. Confirm the removal
 
