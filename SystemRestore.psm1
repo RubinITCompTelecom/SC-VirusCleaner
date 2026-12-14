@@ -177,9 +177,16 @@ function Test-SccRestoreThrottleMessage {
     # Windows declines a checkpoint inside its restore-point frequency window
     # (default 24 h). Depending on build it arrives as a warning or as a
     # non-terminating error, so the text is classified instead of the stream.
+    # PowerShell localizes the prose on non-English Windows (e.g. German),
+    # while keeping the registry value name SystemRestorePointCreationFrequency
+    # untranslated across all locales. Match that invariant token first, plus
+    # English and German phrasing fallbacks.
     param([string]$Text)
     if (-not $Text) { return $false }
-    return ($Text -match '(?i)already been created.*(?:past|hour|minute|day)|restore point.*(?:frequency|interval)|restore point.*within the past')
+    if ($Text -match '(?i)SystemRestorePointCreationFrequency') { return $true }
+    if ($Text -match '(?i)already been created.*(?:past|hour|minute|day)|restore point.*(?:frequency|interval)|restore point.*within the past') { return $true }
+    if ($Text -match '(?i)(?:wiederherstellungspunkt.*(?:innerhalb der letzten|bereits.*erstellt|zeitintervall)|innerhalb der letzten.*\d+.*(?:minute|stunde|tag).*bereits)') { return $true }
+    return $false
 }
 
 function New-SccThrottledRestorePointResult {
@@ -420,6 +427,9 @@ function Invoke-SccRestorePoint {
         return New-SccThrottledRestorePointResult -Lines $lines -ReasonText $warningText -Drive $resolvedDrive -EnableAttempted $enableAttempted -StateBefore $stateBefore -PreviousPointCount $previousCount -Snapshot $snapshotAfter
     }
 
+    if ($warningText) {
+        New-SccRestorePointLogLine -Lines $lines -Text ('Windows warning during Checkpoint-Computer: ' + $warningText) -Level 'Warn'
+    }
     New-SccRestorePointLogLine -Lines $lines -Text 'Checkpoint-Computer returned without error but no new restore point is present.' -Level 'Error'
     return New-SccRestorePointResult -Status 'Unverified' -Drive $resolvedDrive -EnableAttempted $enableAttempted -StateBefore $stateBefore -PreviousPointCount $previousCount -Lines $lines -Message ('FAILED - no new restore point was recorded' + $(if ($warningText) { ': ' + $warningText } else { '' }))
 }
