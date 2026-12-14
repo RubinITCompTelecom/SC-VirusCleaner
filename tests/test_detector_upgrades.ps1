@@ -74,6 +74,26 @@ $rawDir = Join-Path $tmp 'raw'
 $null = New-Item -ItemType Directory -Path $renamedDir -Force
 $null = New-Item -ItemType Directory -Path $rawDir -Force
 try {
+    # One instance, two roots. Identical leaf names must not overwrite raw evidence.
+    function Get-DirsMatching { param($Pattern) Get-Item -LiteralPath $Pattern }
+    $primary = Join-Path $tmp 'Programs\ScreenConnect Client (0123456789abcdef)'
+    $secondary = Join-Path $tmp 'Data\ScreenConnect Client (0123456789abcdef)'
+    $null = New-Item -ItemType Directory -Path $primary,$secondary -Force
+    [IO.File]::WriteAllText((Join-Path $primary 'user.config'), '<configuration/>')
+    [IO.File]::WriteAllText((Join-Path $secondary 'user.config'), $xmlCfg)
+    $fixture = @{ Services = @(); Processes = @(); UninstallEntries = @(); Events = @(); RawDir = $rawDir }
+    $one = Invoke-ScreenConnectModule @fixture -Target @{ pathPatterns = @($primary) }
+    $twoRoots = @{ pathPatterns = @($primary,$secondary,$secondary) }
+    $two = Invoke-ScreenConnectModule @fixture -Target $twoRoots
+    $both = @($two.Instances)[0]
+    Check 'same id reads both configs once and parses secondary relay' (@($two.Instances).Count -eq 1 -and $both.ConfigFiles.Count -eq 2 -and $both.RelayHost -eq 'relay.example.com')
+    Check 'same-name config copies survive separately' (@($two.RawFilesSaved | Sort-Object -Unique).Count -eq 2 -and [IO.File]::ReadAllText($two.RawFilesSaved[0]) -eq '<configuration/>' -and [IO.File]::ReadAllText($two.RawFilesSaved[1]) -eq $xmlCfg)
+    $fields = 'Key','Identifier','Renamed','ServiceName','ServiceImagePath','MainExe','File','InstallDir','UninstallRegistryKey','Processes'
+    Check 'removal inputs unchanged' (($one.Instances | Select-Object $fields | ConvertTo-Json -Compress) -ceq ($two.Instances | Select-Object $fields | ConvertTo-Json -Compress))
+    [IO.File]::WriteAllBytes((Join-Path $secondary 'large.config'), (New-Object byte[] 1MB))
+    Check 'byte budget shared across roots' ((Invoke-ScreenConnectModule @fixture -Target $twoRoots).Instances[0].ConfigFiles.Count -eq 2)
+    1..24 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $secondary "$_.config"), 'x') }
+    Check '20 config limit shared across roots' ((Invoke-ScreenConnectModule @fixture -Target $twoRoots).Instances[0].ConfigFiles.Count -eq 20)
     $exePath = Join-Path $renamedDir 'updhelper.exe'
     [IO.File]::WriteAllBytes($exePath, [Text.Encoding]::ASCII.GetBytes('MZ test'))
     [IO.File]::WriteAllText((Join-Path $renamedDir 'updhelper.exe.config'), '<configuration><appSettings><add key="x" value="?e=Access&amp;h=cfg.relay.net&amp;s=' + $guid + '&amp;c=Exploited7&amp;c=" /></appSettings></configuration>')

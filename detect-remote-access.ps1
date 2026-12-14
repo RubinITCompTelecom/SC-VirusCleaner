@@ -1502,6 +1502,7 @@ function Invoke-ScreenConnectModule {
         if (-not $instances.Contains($Key)) {
             $instances[$Key] = [ordered]@{
                 Key = $Key; Identifier = $null; InstallDir = $null; EvidenceDir = $null
+                AdditionalDirs = @()
                 Renamed = $false
                 Sources = New-Object System.Collections.ArrayList
                 ServiceName = $null; ServiceDisplayName = $null; ServiceState = $null
@@ -1618,6 +1619,8 @@ function Invoke-ScreenConnectModule {
             if (-not $slot.InstallDir) {
                 $slot.InstallDir = $dir.FullName
                 $slot.InstallDirCreatedUtc = $dir.CreationTimeUtc.ToString("yyyy-MM-dd HH:mm:ss")
+            } elseif ($ident -and $dir.FullName -ine $slot.InstallDir -and $slot.AdditionalDirs -notcontains $dir.FullName) {
+                $slot.AdditionalDirs += $dir.FullName
             }
         }
     }
@@ -1748,11 +1751,15 @@ function Invoke-ScreenConnectModule {
     foreach ($key in @($instances.Keys)) {
         $slot = $instances[$key]
         $configDir = if ($slot.InstallDir) { $slot.InstallDir } elseif ($slot.EvidenceDir -and (Test-ScSafeEvidenceDir $slot.EvidenceDir)) { $slot.EvidenceDir } else { $null }
-        if (-not $configDir -or -not (Test-Path -LiteralPath $configDir)) { continue }
-        $dirItem = Get-Item -LiteralPath $configDir -Force -ErrorAction SilentlyContinue
-        if (-not $dirItem -or -not $dirItem.PSIsContainer -or (([int]$dirItem.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0)) { continue }
+        $roots = @(@($configDir) + $slot.AdditionalDirs | Where-Object {
+            if ($_) {
+                $item = Get-Item -LiteralPath $_ -Force -ErrorAction SilentlyContinue
+                $item -and $item.PSIsContainer -and -not ([int]$item.Attributes -band 0x441400)
+            }
+        })
+        if (-not $roots.Count) { continue }
 
-        if (-not $slot.MainExe -and $slot.InstallDir) {
+        if (-not $slot.MainExe -and $slot.InstallDir -and $roots -contains $slot.InstallDir) {
             $exe = Get-ChildItem -LiteralPath $slot.InstallDir -Filter "*.exe" -ErrorAction SilentlyContinue |
                    Where-Object { $_.Name -match '(?i)ClientService' } | Select-Object -First 1
             if (-not $exe) {
@@ -1762,7 +1769,9 @@ function Invoke-ScreenConnectModule {
             if ($exe) { $slot.MainExe = $exe.FullName }
         }
 
-        $allConfigs = @(Get-ChildItem -LiteralPath $configDir -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name)
+        $allConfigs = @(foreach ($root in $roots) {
+            Get-ChildItem -LiteralPath $root -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name
+        })
         $mainExeConfigLeaf = if ($slot.MainExe) { ([System.IO.Path]::GetFileName([string]$slot.MainExe) + '.config') } else { '' }
         # Prioritize <MainExe>.config ahead of the 20-file cap so it can never be pushed out alphabetically.
         $configs = if ($mainExeConfigLeaf) {
@@ -1770,10 +1779,12 @@ function Invoke-ScreenConnectModule {
         } else {
             @($allConfigs | Select-Object -First 20)
         }
+        $remainingBytes = 1MB
         foreach ($cfg in $configs) {
             if (([int]$cfg.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if (([int]$cfg.Attributes -band 0x441000) -ne 0) { continue }
-            if ($cfg.Length -gt 1MB) { continue }
+            if ($cfg.Length -gt $remainingBytes) { continue }
+            $remainingBytes -= $cfg.Length
             $text = $null
             try { $text = Get-Content -LiteralPath $cfg.FullName -Raw -ErrorAction Stop } catch { }
             # For renamed copies, only collect executable-specific config or
@@ -1793,7 +1804,11 @@ function Invoke-ScreenConnectModule {
             # ALWAYS keep a verbatim copy - this is what lets us fix the
             # parser from real output instead of guessing again.
             if ($RawDir) {
-                $safe = ("{0}__{1}" -f ($slot.Key -replace '[^A-Za-z0-9_.-]', '_'), $cfg.Name)
+                $prefix = $slot.Key -replace '[^A-Za-z0-9_.-]', '_'
+                if ($cfg.DirectoryName -ine $configDir) {
+                    $prefix += '__dir' + [array]::IndexOf($roots, $cfg.DirectoryName)
+                }
+                $safe = "{0}__{1}" -f $prefix, $cfg.Name
                 $dest = Join-Path $RawDir $safe
                 try {
                     Copy-Item -LiteralPath $cfg.FullName -Destination $dest -Force -ErrorAction Stop
