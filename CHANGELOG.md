@@ -2,8 +2,9 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
-## Unreleased
+## [1.8.13-beta.11] - 2026-12-14 - Part 1/2/3 naming, quarantine zip, Quick summary report, report copies, and Skip actions
 
+- Online continuation after an Offline run now presents **Continue scan** as the clear default next step (and Cancel), instead of splitting into separate standalone scans.
 - Reports from several runs no longer overwrite each other. The Desktop copy used to be `report.html` every time, so a second run replaced the first. It is now named `SC-VirusCleaner report - <PC> - <date> <time>.html` (when the run started; an Online report adds ` - after scans`), and the same file is also kept in the new backup folder `C:\RIT-SCC\Reports`, which holds every report of every run and is never cleaned. Sharing a report again replaces only that report's own two copies. One new module, `tools\ReportCopies.psm1`, does this for the batch launcher, `sc-cleanup.ps1` and the window. `report.html` inside the run folder is unchanged. An old `Desktop\report.html` from an earlier version is left alone.
 - GUI users can review selected persistence entries and click **Remove** without typing. Closing the dialog still declines removal.
 - Optional steps now offer **Skip**. When all instances are kept, the review button says **Skip removal** or **Review installer files**. **Skip quarantine** records the files left in place.
