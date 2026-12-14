@@ -1469,6 +1469,9 @@ $qsUnverified = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action'
 
 # Installer files, review-only, campaign, other tools, scanners, diff.
 $qsInstallerLeft = @($scInstallerFiles | Where-Object { $p = [string](Get-Prop $_ 'Path'); $p -and $qsLeftPaths.ContainsKey($p.ToLowerInvariant()) })
+$qsReviewFiles = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('Installer','BinaryMetadata','SupportClient') })
+$qsReviewRegistry = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('RegistryService','UninstallMetadata','InstallerDatabase') -or (Get-Prop $_ 'Source') -eq 'RunKey' })
+$qsOtherReviewCount = $scReviewFindings.Count - $qsReviewFiles.Count - $qsReviewRegistry.Count
 $qsReviewPaths = @($scReviewFindings | ForEach-Object { $p = [string](Get-Prop $_ 'Path'); if (-not $p) { $p = [string](Get-Prop $_ 'Identity') }; $r = [string](Get-Prop $_ 'Reason'); $p + $(if ($r) { ' (' + $r + ')' } else { '' }) })
 $qsCampaignHigh = @()
 if ($null -ne $campaign) { $qsCampaignHigh = @(Get-Items (Get-Prop $campaign 'Findings') | Where-Object { [string](Get-Prop $_ 'Level') -eq 'High' }) }
@@ -1521,7 +1524,9 @@ if ($null -ne $scResult) {
         $qsFound += ('<li>ScreenConnect installed: <strong>' + $scCount + '</strong> (' + (Fmt ($parts -join ', ')) + '). Relay host(s):' + (Format-QsList $qsRelays) + '</li>')
     }
     if ($scInstallerFiles.Count -gt 0) { $qsFound += ('<li>ScreenConnect installer files in user folders: <strong>' + $scInstallerFiles.Count + '</strong>' + $(if ($qsInstallerLeft.Count) { ' (' + $qsInstallerLeft.Count + ' left in place by the technician)' } else { '' }) + '</li>') }
-    if ($scReviewFindings.Count -gt 0) { $qsFound += ('<li>Files that look like ScreenConnect and need a manual check: <strong>' + $scReviewFindings.Count + '</strong></li>') }
+    if ($qsReviewFiles.Count) { $qsFound += ('<li>Files that look like ScreenConnect and need a manual check: <strong>' + $qsReviewFiles.Count + '</strong></li>') }
+    if ($qsReviewRegistry.Count) { $qsFound += ('<li>Registry records to review: <strong>' + $qsReviewRegistry.Count + '</strong></li>') }
+    if ($qsOtherReviewCount) { $qsFound += ('<li>Other findings to review: <strong>' + $qsOtherReviewCount + '</strong></li>') }
     if ($scHistorical.Count -gt 0) { $qsFound += ('<li>Installed in the past, gone now: ' + $scHistorical.Count + ' install event(s)</li>') }
 }
 if ($qsCampaignHigh.Count -gt 0) { $qsFound += ('<li>Known attack campaign traces: <strong>' + $qsCampaignHigh.Count + '</strong></li>') }
@@ -1562,7 +1567,7 @@ if ($isAdmin -is [bool] -and -not $isAdmin) { $qsTodo += '<li>Run the scan again
 if ($qsActive.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += '<li>Confirm each relay host above belongs to the client. If one does not, it is an intruder: run <strong>Part 2 (Offline)</strong> to remove it.</li>' }
 if ($scInstallerFiles.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += ('<li>' + $scInstallerFiles.Count + ' ScreenConnect installer file(s) are in user folders. <strong>Part 2 (Offline)</strong> offers to quarantine them; leave a file only if you know it is legitimate.</li>') }
 if ($qsRenamed.Count -gt 0) { $qsTodo += ('<li>Remove the renamed copy by hand: stop and delete the service, end the process, quarantine the program:' + (Format-QsList $qsRenamed) + '</li>') }
-if ($qsReviewPaths.Count -gt 0) { $qsTodo += ('<li>Check these files by hand (not removed automatically):' + (Format-QsList $qsReviewPaths) + '</li>') }
+if ($qsReviewPaths.Count -gt 0) { $qsTodo += ('<li>Check these findings by hand (not removed automatically):' + (Format-QsList $qsReviewPaths) + '</li>') }
 if ($qsProblems.Count -gt 0) { $qsTodo += ('<li>' + $qsProblems.Count + ' removal step(s) did not work. See "Removed and quarantined items" below.</li>') }
 if ($qsUnverified.Count -gt 0) { $qsTodo += ('<li>' + $qsUnverified.Count + ' copy/copies could not be confirmed as ScreenConnect and were left installed. Check them by hand.</li>') }
 if ($qsDeferred.Count -gt 0 -and $qsResumed.Count -eq 0) { $qsTodo += '<li>Restart the PC. Some files were in use; the removal finishes by itself after the restart.</li>' }

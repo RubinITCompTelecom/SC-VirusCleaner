@@ -991,13 +991,14 @@ function Get-AllUninstallEntries {
             foreach ($k in (Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
                 try {
                     $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
-                    if (-not $p.DisplayName) { continue }
+                    if (-not ($p.DisplayName -or $p.InstallLocation -or $p.UninstallString)) { continue }
                     [void]$out.Add([PSCustomObject]@{
                         RegistryKey          = ($k.PSPath -replace '^Microsoft\.PowerShell\.Core\\Registry::', '')
                         UserSid              = $rootSpec.Sid
                         UserName             = $rootSpec.User
                         KeyName              = $k.PSChildName
                         DisplayName          = $p.DisplayName
+                        SystemComponent      = $p.SystemComponent
                         DisplayVersion       = $p.DisplayVersion
                         Publisher            = $p.Publisher
                         InstallDate          = $p.InstallDate
@@ -1238,6 +1239,11 @@ function Get-ScInstanceWarnings {
         if ($c -and (@($Indicators.relayIps) -contains [string]$c.RemoteAddress)) {
             Add-W 'High' 'IocConnection' ("Live connection to $($c.RemoteAddress):$($c.RemotePort), a published $($Indicators.name) address.")
         }
+    }
+
+    if (($Instance -is [System.Collections.IDictionary] -and $Instance['SystemComponent'] -eq 1) -or
+        ($Instance.PSObject.Properties['SystemComponent'] -and $Instance.SystemComponent -eq 1)) {
+        Add-W 'Review' 'HiddenFromProgramsList' 'An uninstall entry has SystemComponent=1 and is hidden from the programs list.'
     }
 
     $display = [string]$Instance.ServiceDisplayName
@@ -1637,6 +1643,7 @@ function Invoke-ScreenConnectModule {
         if (-not $slot.Identifier) { $slot.Identifier = $ident }
         if (-not $slot.InstallDir -and $u.InstallLocation) { $slot.InstallDir = $u.InstallLocation }
         $slot.UninstallDisplayName = $u.DisplayName
+        if ($u.PSObject.Properties['SystemComponent'] -and $u.SystemComponent -eq 1) { $slot['SystemComponent'] = 1 }
         $slot.UninstallString      = $u.UninstallString
         $slot.QuietUninstallString = $u.QuietUninstallString
         $slot.UninstallRegistryKey = $u.RegistryKey
@@ -2567,6 +2574,61 @@ function Get-ScRegistryServiceFallback {
     return [PSCustomObject]@{ Findings = @($findings.ToArray()); ExtraServices = @($extraServices.ToArray()); Coverage = $cov }
 }
 
+function Find-ScInstallerDatabase {
+    # The two MSI branches use the same packed product code. Prefer InstallProperties
+    # for source and date, and retain class-only registrations for review as well.
+    param($Instances = @(), [int]$BudgetSeconds = 8, [int]$MaxEntriesPerRoot = 4000, [int]$MaxFindings = 200)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $records = [ordered]@{}
+    $matchedCodes = @{}
+    $known = @{}
+    foreach ($instance in $Instances) {
+        if ($instance.Identifier) { $known[$instance.Identifier] = $true }
+    }
+    $read = $available = $failed = 0
+    $truncated = $false
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products',
+                        'HKLM:\SOFTWARE\Classes\Installer\Products')) {
+        try {
+            $items = @(Get-ChildItem -LiteralPath $root -ErrorAction Stop | Select-Object -First ($MaxEntriesPerRoot + 1))
+            $available++
+        } catch { $failed++; continue }
+        $count = 0
+        foreach ($item in $items) {
+            if (++$count -gt $MaxEntriesPerRoot -or $timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+            $read++
+            $path = $item.PSPath
+            if ($root -like '*\UserData\*') { $path += '\InstallProperties' }
+            try { $props = Get-ItemProperty -LiteralPath $path -ErrorAction Stop }
+            catch [System.Management.Automation.ItemNotFoundException] { continue }
+            catch { $failed++; continue }
+            $name = if ($props.DisplayName) { $props.DisplayName } else { $props.ProductName }
+            if ($name -notmatch 'ScreenConnect') { continue }
+            $id = Get-ScIdentifier $name
+            if (-not $id) { $id = Get-ScIdentifier $props.InstallLocation }
+            $code = [string]$item.PSChildName
+            if ($id -and $known.ContainsKey($id)) { $matchedCodes[$code] = $true; $records.Remove($code); continue }
+            if ($matchedCodes.ContainsKey($code)) { continue }
+            if ($records.Contains($code)) { continue }
+            if ($records.Count -ge $MaxFindings) { $truncated = $true; break }
+            $reason = 'Windows Installer registration without a matching instance ID'
+            if ($props.InstallDate) { $reason += "; date: $($props.InstallDate)" }
+            if ($props.InstallSource) { $reason += "; source: $($props.InstallSource)" }
+            $records[$code] = [PSCustomObject]@{
+                Kind = 'InstallerDatabase'; Source = 'WindowsInstaller'; Identity = $name
+                Path = $path; MatchedBy = @($name); Reason = $reason
+                InstallSource = $props.InstallSource; InstallDate = $props.InstallDate
+            }
+        }
+    }
+    $coverage = [PSCustomObject]@{
+        Collector = 'InstallerDatabase'; Limit = $MaxFindings; EventsRead = $read; Truncated = $truncated
+        Status = if (-not $available) { 'Unavailable' } elseif ($failed -or $truncated) { 'Partial' } else { 'Complete' }
+        Error = if ($failed) { "$failed unreadable Windows Installer registry locations" }
+    }
+    return [PSCustomObject]@{ Findings = @($records.Values); Coverage = $coverage }
+}
+
 function Find-ScPersistenceAndUninstallReview {
     <#
         Extends generic ScreenConnect and launch-string matching across
@@ -3108,6 +3170,14 @@ try {
             Write-Log ("  ClickOnce / Support hits:     {0}" -f @($supRes.Findings).Count) "Gray"
         } catch {
             Write-Log "  ! ClickOnce / Support scan failed: $($_.Exception.Message)" "Yellow"
+        }
+
+        try {
+            $registryResult = Find-ScInstallerDatabase -Instances $scResult.Instances
+            foreach ($finding in $registryResult.Findings) { [void]$reviewFindings.Add($finding) }
+            [void]$scanCoverage.Add($registryResult.Coverage)
+        } catch {
+            [void]$scanCoverage.Add([PSCustomObject]@{ Collector = 'InstallerDatabase'; Status = 'Failed'; Error = $_.Exception.Message })
         }
 
         try {
