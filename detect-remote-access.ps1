@@ -172,39 +172,124 @@ $ScKnownKeys = @{
 # Sources: Huntress (r/msp thread 2026-11-11 and blog, updated 2026-11-13),
 # Blackpoint (same thread), Inception Security citing Sophos (2026-11-16).
 #
-# Indicators change. A file named "indicators.json" next to this script (same
-# shape) replaces this list, so a technician can update it without a new
-# release. A match is a hard fact; NO match is not a clean bill of health:
+# indicators.json merges campaigns by name. Legacy single lists still work.
+# No match is not a clean bill of health:
 # the kit has a cleanup stage that deletes its own task, folder and Run key,
 # which is why the event-log checks below exist.
 # ---------------------------------------------------------------------------
 $DefaultIndicatorsJson = @'
 {
-  "name": "SCKit / RelayTrap ScreenConnect campaign",
-  "asOf": "2026-12-10",
-  "rogueClientIds": ["2588ef5c15954b10", "ed630cc2c873b091", "de362a425905bcc4",
-                     "d905b2b1b165d0a9", "4b8f4089ddaac6a9", "df1f7ef0cfacd0d8"],
-  "customPropertyPrefixes": ["Exploited"],
-  "relayHosts": ["newnewnew.gotdns.org", "soxnewwork.homedns.org", "payproofkit.com",
-                 "cdn007-digitaldownloads.com", "mo7sen.dev", "007.from-ak.com"],
-  "relayIps": ["185.99.255.28", "155.94.150.39", "185.241.211.197"],
-  "dynamicDnsSuffixes": ["gotdns.org", "homedns.org", "dyndns.org", "ddns.net", "duckdns.org",
-                         "no-ip.org", "no-ip.biz", "hopto.org", "zapto.org", "servebeer.com",
-                         "serveftp.com", "sytes.net", "myftp.org", "freedns.afraid.org"],
-  "taskNames": ["TrapWatch"],
-  "runValueNames": ["RelayTrapLiteAlert"],
-  "runValueDataPatterns": ["RelayTrap", "sckit-"],
-  "folders": ["%ProgramData%\\RelayTrap"],
-  "tempPatterns": ["sckit-*"],
-  "fileNames": ["Panel-Lateral.ps1", "Panel-Lateral-free.ps1", "runnew.cmd", "Run-Lateral-Full.bat",
-                "ToolboxRelayUploader.exe", "Stage0Loader.ps1", "TrapWatch.ps1", "Lite-Alert.ps1",
-                "LabConfig.ps1", "Lab-context.json", "RelayTrap.cs", "RelayTrap.exe",
-                "Release-Machine.cmd", "Recover-ExecutionPolicy.cmd", "TRAP-PROOF.bat",
-                "Stop-LabTrap.bat", "sckit-run.bat", "sckit-decoder.ps1", "RELAY-TRAP-PROOF.txt"],
-  "processNames": ["RelayTrap.exe", "ToolboxRelayUploader.exe"],
-  "installerNames": ["ScreenConnect.ClientSetup", "UpdateConnect.ClientSetup"],
-  "scriptStrings": ["EadF.php", "payproofkit", "mo7sen", "cdn007-digitaldownloads", "RelayTrapLiteAlert", "TrapWatch",
-                    "ProgramData\\RelayTrap", "sckit-run", "sckit-decoder", "c=Exploited"]
+  "schema": 2,
+  "shared": {
+    "usualRelayPorts": [
+      443,
+      8041
+    ],
+    "dynamicDnsSuffixes": [
+      "gotdns.org",
+      "homedns.org",
+      "dyndns.org",
+      "ddns.net",
+      "duckdns.org",
+      "no-ip.org",
+      "no-ip.biz",
+      "hopto.org",
+      "zapto.org",
+      "servebeer.com",
+      "serveftp.com",
+      "sytes.net",
+      "myftp.org",
+      "freedns.afraid.org"
+    ]
+  },
+  "campaigns": [
+    {
+      "name": "SCKit / RelayTrap ScreenConnect campaign",
+      "asOf": "2026-12-10",
+      "rogueClientIds": [
+        "2588ef5c15954b10",
+        "ed630cc2c873b091",
+        "de362a425905bcc4",
+        "d905b2b1b165d0a9",
+        "4b8f4089ddaac6a9",
+        "df1f7ef0cfacd0d8"
+      ],
+      "customPropertyPrefixes": [
+        "Exploited"
+      ],
+      "relayHosts": [
+        "newnewnew.gotdns.org",
+        "soxnewwork.homedns.org",
+        "payproofkit.com",
+        "cdn007-digitaldownloads.com",
+        "mo7sen.dev",
+        "007.from-ak.com"
+      ],
+      "relayIps": [
+        "185.99.255.28",
+        "155.94.150.39",
+        "185.241.211.197"
+      ],
+      "taskNames": [
+        "TrapWatch"
+      ],
+      "runValueNames": [
+        "RelayTrapLiteAlert"
+      ],
+      "runValueDataPatterns": [
+        "RelayTrap",
+        "sckit-"
+      ],
+      "folders": [
+        "%ProgramData%\\RelayTrap"
+      ],
+      "tempPatterns": [
+        "sckit-*"
+      ],
+      "fileNames": [
+        "Panel-Lateral.ps1",
+        "Panel-Lateral-free.ps1",
+        "runnew.cmd",
+        "Run-Lateral-Full.bat",
+        "ToolboxRelayUploader.exe",
+        "Stage0Loader.ps1",
+        "TrapWatch.ps1",
+        "Lite-Alert.ps1",
+        "LabConfig.ps1",
+        "Lab-context.json",
+        "RelayTrap.cs",
+        "RelayTrap.exe",
+        "Release-Machine.cmd",
+        "Recover-ExecutionPolicy.cmd",
+        "TRAP-PROOF.bat",
+        "Stop-LabTrap.bat",
+        "sckit-run.bat",
+        "sckit-decoder.ps1",
+        "RELAY-TRAP-PROOF.txt"
+      ],
+      "processNames": [
+        "RelayTrap.exe",
+        "ToolboxRelayUploader.exe"
+      ],
+      "installerNames": [
+        "ScreenConnect.ClientSetup",
+        "UpdateConnect.ClientSetup"
+      ],
+      "scriptStrings": [
+        "EadF.php",
+        "payproofkit",
+        "mo7sen",
+        "cdn007-digitaldownloads",
+        "RelayTrapLiteAlert",
+        "TrapWatch",
+        "ProgramData\\RelayTrap",
+        "sckit-run",
+        "sckit-decoder",
+        "c=Exploited"
+      ],
+      "source": "https://www.connectwise.com/company/trust/advisories"
+    }
+  ]
 }
 '@
 
@@ -1140,21 +1225,60 @@ function Get-ConnectionsForPids {
 # Campaign indicators: per-instance warnings and the leftover/history check
 # ---------------------------------------------------------------------------
 function Get-ScIndicators {
-    # indicators.json next to the script wins; otherwise the embedded list.
     param([string]$OverridePath)
+    $defaults = $DefaultIndicatorsJson | ConvertFrom-Json
+    $shared = $defaults.shared
+    $campaigns = [ordered]@{}
+    foreach ($list in $defaults.campaigns) {
+        $list | Add-Member Citation $list.source
+        $list.source = 'built-in list'
+        $campaigns[$list.name] = $list
+    }
     if ($OverridePath -and (Test-Path -LiteralPath $OverridePath)) {
         try {
-            $o = (Get-Content -LiteralPath $OverridePath -Raw) | ConvertFrom-Json
-            if ($o -and $o.rogueClientIds) {
-                $o | Add-Member -NotePropertyName Source -NotePropertyValue $OverridePath -Force
-                return $o
+            $doc = Get-Content -LiteralPath $OverridePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $pending = @()
+            if ($doc.schema -eq 2) {
+                if ($doc.campaigns -isnot [array] -or -not $doc.campaigns.Count) { throw 'Expected campaigns' }
+                $pending = $doc.campaigns
+                $settings = $doc.shared
+            } elseif (-not $doc.schema -or $doc.schema -eq 1) {
+                # Schema 1 used the local file path as provenance.
+                if (-not $doc.rogueClientIds) { throw 'Incomplete legacy list' }
+                $doc | Add-Member -NotePropertyName Source -NotePropertyValue $OverridePath -Force
+                $pending = @($doc)
+                $settings = $doc
+            } else { throw 'Unsupported schema' }
+            if ($null -ne $settings.usualRelayPorts -and ($settings.usualRelayPorts -isnot [array] -or
+                @($settings.usualRelayPorts | Where-Object { $_ -notmatch '^\d{1,5}$' -or [int]$_ -lt 1 -or [int]$_ -gt 65535 }).Count)) { throw 'Invalid ports' }
+            if ($null -ne $settings.dynamicDnsSuffixes -and ($settings.dynamicDnsSuffixes -isnot [array] -or
+                @($settings.dynamicDnsSuffixes | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count)) { throw 'Invalid dynamic DNS list' }
+            foreach ($list in $pending) {
+                if ($list.name -isnot [string] -or [string]::IsNullOrWhiteSpace($list.name) -or $list.source -isnot [string] -or [string]::IsNullOrWhiteSpace($list.source)) { throw 'Missing campaign name or source' }
+                if ($doc.schema -eq 2 -and $list.source -notmatch '^https?://\S+$') { throw 'Expected a source URL' }
+                foreach ($field in $defaults.campaigns[0].PSObject.Properties.Name) {
+                    if ($field -in 'name','asOf','source','Citation') { continue }
+                    if ($null -eq $list.$field) {
+                        $list | Add-Member -NotePropertyName $field -NotePropertyValue @() -Force
+                    } elseif ($list.$field -isnot [array] -or @($list.$field | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) {
+                        throw "Invalid $field"
+                    }
+                }
             }
-        } catch { }
-        Write-Log "  ! indicators.json is unreadable or incomplete - using the built-in list" "Yellow"
+            # Commit only after validating the whole override.
+            foreach ($list in $pending) { $campaigns[$list.name] = $list }
+            if ($settings.usualRelayPorts) { $shared.usualRelayPorts = $settings.usualRelayPorts }
+            if ($settings.dynamicDnsSuffixes) { $shared.dynamicDnsSuffixes = $settings.dynamicDnsSuffixes }
+        } catch {
+            Write-Log "  ! indicators.json is unreadable or incomplete - using the built-in list" "Yellow"
+        }
     }
-    $d = $DefaultIndicatorsJson | ConvertFrom-Json
-    $d | Add-Member -NotePropertyName Source -NotePropertyValue 'built-in list' -Force
-    return $d
+    foreach ($list in $campaigns.Values) {
+        foreach ($field in 'dynamicDnsSuffixes','usualRelayPorts') {
+            $list | Add-Member -NotePropertyName $field -NotePropertyValue $shared.$field -Force
+        }
+        $list
+    }
 }
 
 function Get-ScHexIds {
@@ -1195,6 +1319,16 @@ function Get-ScInstanceWarnings {
         Never changes the instance or the removal decision.
     #>
     param($Instance, $Indicators, $AllInstances)
+    if (@($Indicators).Count -gt 1) {
+        $seen = @{}
+        $warnings = @(foreach ($list in $Indicators) {
+            foreach ($warning in @(Get-ScInstanceWarnings $Instance $list $AllInstances)) {
+                if (-not $seen[$warning.Text]) { $seen[$warning.Text] = $true; $warning }
+            }
+        })
+        $matchedRelay = $warnings.Code -contains 'IocRelay'
+        return @($warnings | Where-Object { -not ($matchedRelay -and $_.Code -in 'IpRelay','DynamicDnsRelay') })
+    }
     $w = New-Object System.Collections.ArrayList
     function Add-W { param($Level, $Code, $Text) [void]$w.Add([PSCustomObject]@{ Level = $Level; Code = $Code; Text = $Text }) }
 
@@ -1307,6 +1441,33 @@ function Invoke-ScCampaignCheck {
         Errors (what could not be checked: never report those as clean).
     #>
     param($Indicators, $Processes, $ServiceInstallEvents, [int]$MaxEvents = 3000, [string]$ToolDir = $PSScriptRoot)
+    if (@($Indicators).Count -gt 1) {
+        $results = @(foreach ($list in $Indicators) {
+            try {
+                Invoke-ScCampaignCheck $list $Processes $ServiceInstallEvents $MaxEvents $ToolDir
+            } catch {
+                [PSCustomObject]@{ Name = $list.name; Errors = @("$($list.name): $($_.Exception.Message)") }
+            }
+        })
+        $seen = @{}
+        $combined = @(foreach ($result in $results) {
+            foreach ($finding in $result.Findings) {
+                # Generic observations are independent of the active campaign.
+                if ($finding.Level -eq 'Info' -or ($finding.Level -eq 'Review' -and $finding.Kind -in 'Port forwarding rule','sqlite3.exe in a temp folder')) {
+                    $key = "$($finding.Kind)|$($finding.Where)|$($finding.TimeUtc)|$($finding.Detail)"
+                    if ($seen[$key]) { continue }
+                    $seen[$key] = $true
+                } else {
+                    $finding.Detail = "[$($result.Name)] $($finding.Detail)"
+                }
+                $finding
+            }
+        })
+        return [PSCustomObject]@{
+            Name = $Indicators.name -join ', '; AsOf = $Indicators.asOf -join ', '; Source = $Indicators.Source -join ', '
+            Findings = $combined; Checked = @($results.Checked | Sort-Object -Unique); Errors = @($results.Errors | Sort-Object -Unique)
+        }
+    }
     $findings = New-Object System.Collections.ArrayList
     $errors   = New-Object System.Collections.ArrayList
     $checked  = New-Object System.Collections.ArrayList
@@ -3260,7 +3421,9 @@ try {
     if ($scResult) {
         Write-Section "Known ScreenConnect campaign check"
         $indicators = Get-ScIndicators -OverridePath (Join-Path $PSScriptRoot 'indicators.json')
-        Write-Log ("  Indicators: {0} (as of {1}, {2})" -f $indicators.name, $indicators.asOf, $indicators.Source) "Gray"
+        foreach ($list in $indicators) {
+            Write-Log ("  Indicators: {0} (as of {1}, {2})" -f $list.name, $list.asOf, $list.Source) "Gray"
+        }
         $allInst = @($scResult.Instances)
         foreach ($inst in $allInst) {
             $inst['Warnings'] = @(Get-ScInstanceWarnings -Instance $inst -Indicators $indicators -AllInstances $allInst)
