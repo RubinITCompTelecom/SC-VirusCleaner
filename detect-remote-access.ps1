@@ -3361,7 +3361,6 @@ function Get-ScProcessLineage {
         $Processes,
         $Instances = @(),
         $ReviewFindings = @(),
-        [switch]$IncludeDfsvc,
         [int]$MaxDepth = 3,
         [int]$MaxFindings = 200,
         [int]$BudgetSeconds = 30
@@ -3462,19 +3461,12 @@ function Get-ScProcessLineage {
     }
 
     # Gate dfsvc.exe strictly on confirmed ClickOnce ScreenConnect evidence.
-    $hasClickOnce = [bool]$IncludeDfsvc
-    if (-not $hasClickOnce) {
-        foreach ($rf in @($ReviewFindings)) {
-            if ($null -eq $rf) { continue }
-            $rfKind   = [string](Get-PlProp $rf 'Kind')
-            $rfSource = [string](Get-PlProp $rf 'Source')
-            $rfReason = [string](Get-PlProp $rf 'Reason')
-            $rfMatch  = (@(Get-PlProp $rf 'MatchedBy') -join ' ')
-            if ($rfSource -ieq 'ClickOnce' -or $rfKind -ieq 'ClickOnceRegistry' -or
-                $rfReason -match '(?i)ClickOnce' -or $rfMatch -match '(?i)ClickOnce') {
-                $hasClickOnce = $true
-                break
-            }
+    $hasClickOnce = $false
+    foreach ($rf in $ReviewFindings) {
+        $kind = Get-PlProp $rf 'Kind'
+        if ($kind -eq 'ClickOnceRegistry' -or ($kind -eq 'SupportClient' -and (Get-PlProp $rf 'Source') -eq 'ClickOnce')) {
+            $hasClickOnce = $true
+            break
         }
     }
     if (-not $hasClickOnce) {
@@ -3555,10 +3547,11 @@ function Get-ScProcessLineage {
         }
     }
 
+    $missingTimes = 0
     $emittedPids = @{}
     foreach ($root in $roots) {
         if ($BudgetSeconds -le 0 -or $sw.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
-        if ($null -eq $root.StartUtc) { continue }
+        if ($null -eq $root.StartUtc) { $missingTimes++; continue }
 
         $queue = New-Object System.Collections.Queue
         $queue.Enqueue([PSCustomObject]@{
@@ -3585,7 +3578,8 @@ function Get-ScProcessLineage {
                 if ($rootPidSet.ContainsKey($childPid) -or $emittedPids.ContainsKey($childPid)) { continue }
                 $childStart = if ($procStartByPid.ContainsKey($childPid)) { $procStartByPid[$childPid] } else { $null }
                 # PID reuse guard: child must have a known start time strictly later than its parent.
-                if ($null -eq $childStart -or $null -eq $cur.StartUtc -or $childStart -le $cur.StartUtc) { continue }
+                if ($null -eq $childStart) { $missingTimes++; continue }
+                if ($childStart -le $cur.StartUtc) { continue }
 
                 if ($findings.Count -ge $MaxFindings) { $truncated = $true; break }
 
@@ -3630,13 +3624,13 @@ function Get-ScProcessLineage {
     $sw.Stop()
     $cov = [PSCustomObject]@{
         Collector          = 'ProcessLineage'
-        Status             = if ($truncated) { 'Partial' } else { 'Complete' }
+        Status             = if ($truncated -or $missingTimes) { 'Partial' } else { 'Complete' }
         Limit              = $MaxFindings
         EventsRead         = $procList.Count
         OldestEventReadUtc = $null
         NewestEventReadUtc = $null
         Truncated          = $truncated
-        Error              = $null
+        Error              = if ($missingTimes) { "Skipped $missingTimes processes without start times" }
     }
     return [PSCustomObject]@{ Findings = @($findings.ToArray()); Coverage = $cov }
 }

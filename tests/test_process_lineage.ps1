@@ -147,6 +147,7 @@ $procsReuse = @(
     (New-Proc 1105 1101 'powershell.exe' 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' 'grandchild-of-reused' $t0.AddSeconds(20))
 )
 $resReuse = Get-ScProcessLineage -Processes $procsReuse -Instances @($inst1)
+Check 'missing child timestamp makes coverage partial' ($resReuse.Coverage.Status -eq 'Partial' -and $resReuse.Coverage.Error)
 $reusePids = @($resReuse.Findings | ForEach-Object { [int]$_.ProcessId })
 Check 'PID reuse guard keeps only strictly later child (1104) and drops earlier/equal/null and descendants' (
     $reusePids.Count -eq 1 -and $reusePids[0] -eq 1104
@@ -164,7 +165,7 @@ Check 'dfsvc.exe children are NOT included when no ClickOnce ScreenConnect artif
 )
 
 $nonClickOnceReview = @(
-    [PSCustomObject]@{ Kind = 'BinaryMetadata'; Source = 'Service'; Identity = 'Foo'; Reason = 'Sidecar DLL' }
+    [PSCustomObject]@{ Kind = 'BinaryMetadata'; Source = 'Service'; Identity = 'Foo'; Reason = 'No ClickOnce attribution' }
 )
 $resNonClickOnce = Get-ScProcessLineage -Processes $procsDfsvc -Instances @() -ReviewFindings $nonClickOnceReview
 Check 'non-ClickOnce review findings do NOT enable dfsvc.exe' (@($resNonClickOnce.Findings).Count -eq 0)
@@ -180,6 +181,8 @@ $clickOnceReview = @(
     }
 )
 $resWithClickOnce = Get-ScProcessLineage -Processes $procsDfsvc -Instances @() -ReviewFindings $clickOnceReview
+$registryOnly = Get-ScProcessLineage -Processes $procsDfsvc -ReviewFindings @(@{Kind='ClickOnceRegistry'})
+Check 'registry evidence enables the ClickOnce root' ($registryOnly.Findings.Count -eq $resWithClickOnce.Findings.Count -and $registryOnly.Findings.Count -gt 0)
 $dfPids = @($resWithClickOnce.Findings | ForEach-Object { [int]$_.ProcessId })
 Check 'dfsvc.exe children ARE included when ClickOnce ScreenConnect artifact was found' (
     $dfPids.Count -eq 2 -and ($dfPids -contains 3010) -and ($dfPids -contains 3020)

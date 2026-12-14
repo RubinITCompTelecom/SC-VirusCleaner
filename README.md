@@ -263,6 +263,11 @@ installer relay details, hidden uninstall entries, and leftover Windows Installe
 SafeBoot registrations are for manual review. A valid certificate from a different signer can
 belong to a legitimate on-premises server.
 
+The local report shows running child processes up to three levels below a matched client.
+It flags shells and script hosts. The snapshot misses processes that already exited, and a
+parent-child relationship alone does not establish who started a command. Command lines may
+contain sensitive data. The ConnectWise package and MicroBin paste exclude this process tree.
+
 ### The usual job
 
 1. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) first so the scammer is cut

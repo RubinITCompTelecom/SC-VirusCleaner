@@ -299,7 +299,8 @@ jobs:
           foreach ($test in @(
             'test_detector_msi', 'test_detector_signatures', 'test_detector_indicator_merge',
             'test_detector_session_evidence', 'test_detector_installer_identity',
-            'test_detector_registrations', 'test_detector_removal_invariance'
+            'test_detector_registrations', 'test_detector_removal_invariance',
+            'test_process_lineage', 'test_process_lineage_privacy'
           )) {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File "tests/$test.ps1"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -203,7 +203,7 @@ server.serve_forever()
     $logFile = Join-Path $probeRoot 'receiver.log'
     $stdOut = Join-Path $probeRoot 'receiver.stdout'
     $stdErr = Join-Path $probeRoot 'receiver.stderr'
-    $proc = Start-Process -FilePath $pythonPath -ArgumentList @($receiverScript, $portFile, $logFile) -PassThru `
+    $proc = Start-Process -WindowStyle Hidden -FilePath $pythonPath -ArgumentList @($receiverScript, $portFile, $logFile) -PassThru `
         -RedirectStandardOutput $stdOut -RedirectStandardError $stdErr
     $scenarioProcesses += $proc
 
