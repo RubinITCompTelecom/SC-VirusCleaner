@@ -192,6 +192,7 @@ try {
     Check ($xaml -match '(?s)x:Name="RatBlockerPanel".*x:Name="BtnRatBlocker"[^>]*Tag="https://github\.com/pupontech/remote-access-tool-blocker"' -and $guiCode -match '\$ui\.BtnRatBlocker\.add_Click' -and $guiCode -match "explorer\.exe' -ArgumentList \('`"' \+ \[string\]\`$s\.Tag") 'the header has a Remote Access Tool Blocker button that opens its project page through Explorer'
     Check ($xaml -match '(?s)x:Name="HeaderCard".*x:Name="RatBlockerPanel".*x:Name="BtnOpenRitRoot"' -and $xaml -notmatch 'LinkRatBlocker') 'the blocker sits in the header between the title and the RIT-SCC folder button, not in the footer'
     Check ($guiCode -match 'add_RequestNavigate') 'the footer links open in the browser'
+    Check ($xaml -match '(?s)x:Name="BtnOpenRitRoot".*x:Name="BtnUpdate"[^>]*Content="Get latest version"' -and $guiCode -match '\$ui\.BtnUpdate\.add_Click\(\{ Invoke-ToolUpdate \}\)' -and $guiCode.Contains("Join-Path `$ToolRoot 'install-latest.ps1'")) 'the header has a Get latest version button that runs the bundled install-latest.ps1'
     $small = Invoke-Window 'scale-small' 'Detect' @{} -ExtraArgs @('-TestSize', '910x480')
     if (-not $small.State) { Check $false 'the small-screen window wrote its result file' }
     else {
@@ -270,6 +271,7 @@ try {
     $off = Invoke-Window 'split-off' 'Offline' @{ OpenReview = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } }
     $on = Invoke-Window 'split-on' 'Online' @{
         ContinuePrior = @{ Value = 'continue' }
+        GoOnline = @{ Value = 'online' }
         Scanners = @{ Value = 'go'; Checks = @{ ScanKvrt = $true; ScanEset = $true; ScanMalwarebytes = $true } }
         Retry = @{ Value = 'retry' }
         AvUninstall = @{ Value = 'n' } } $off.Harness -Stubs @{ 'Submit-ConnectWiseReport.ps1' = $shareStub; 'Invoke-GUIScanner.ps1' = $retryScannerStub }

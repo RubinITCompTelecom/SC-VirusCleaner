@@ -2,6 +2,11 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.13-beta.12] - 2026-12-14 - Continue rest of the scan, put-the-machine-online popup, Get latest version button
+
+- GUI: the continue button after an Offline run (and the button in its confirmation) now reads **Continue rest of the scan**. After you click it, a popup asks you to **put the machine online now** (**It is online - continue** / Cancel; closing it starts nothing).
+- GUI: new **Get latest version** button in the header. It asks GitHub for the newest release; if this copy is older it runs the bundled `install-latest.ps1` in its own console (download, SHA-256 digest check, unpack to `Desktop\SC-VirusCleaner\<version>`, open it). It refuses while a step is running and says so when the PC is offline or already up to date.
+
 ## [1.8.13-beta.11] - 2026-12-14 - Part 1/2/3 naming, quarantine zip, Quick summary report, report copies, and Skip actions
 
 - Online continuation after an Offline run now presents **Continue scan** as the clear default next step (and Cancel), instead of splitting into separate standalone scans.

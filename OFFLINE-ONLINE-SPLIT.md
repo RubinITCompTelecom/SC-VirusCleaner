@@ -173,7 +173,9 @@ What select mode does **not** do:
 
 When Online finds a completed Offline run, the window offers:
 
-- **Continue scan:** the default next step after the first Offline scan. Uses its
+- **Continue rest of the scan:** the default next step after the first Offline scan. It
+  first asks you to put the machine online (**It is online - continue**, or Cancel to
+  start nothing). Uses its
   evidence and folder, runs selected scanners, checks persistence again and offers
   antivirus uninstall. Updates the combined report; uploads it only if sharing is
   ticked.

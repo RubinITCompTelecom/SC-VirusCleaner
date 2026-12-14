@@ -114,7 +114,7 @@ if (-not $isAdmin -and -not $AllowNotElevated) {
 $xamlText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MainWindow.xaml'))
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$xamlText)))
 $ui = @{}
-$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot','StepperHost', 'StartPanel',
+$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot', 'BtnUpdate', 'StepperHost', 'StartPanel',
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
@@ -994,6 +994,59 @@ function Complete-Review {
     if (-not $script:TestMode) { Move-Next }
 }
 
+# ---- get the latest version ----------------------------------------------------------------------
+# The header button asks GitHub for the newest release. When it differs from this copy, it runs the
+# bundled install-latest.ps1 in its own console window: that script downloads the release zip, checks
+# its SHA-256 digest, unpacks it to Desktop\SC-VirusCleaner\<version> and opens it. This window stays
+# open, and nothing on the PC itself is changed.
+$script:UpdateRepo = 'pupontech/SC-VirusCleaner'
+
+function Invoke-ToolUpdate {
+    if ($script:InDialog) { return }
+    if ($script:Child -and -not $script:Child.Finished) {
+        [void](Show-Dialog -Id 'UpdateBusy' -Title 'Get latest version' -Message 'A step is still running. Wait for the run to finish (or stop it), then get the latest version.' -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
+        return
+    }
+    $installer = Join-Path $ToolRoot 'install-latest.ps1'
+    if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+        [void](Show-Dialog -Id 'UpdateNoInstaller' -Title 'Get latest version' -Message ('install-latest.ps1 is missing from this copy, so it cannot update itself. Download the newest release from github.com/' + $script:UpdateRepo + '/releases.') -Detail $installer -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
+        return
+    }
+    $latest = $null; $err = ''
+    $win.Cursor = [System.Windows.Input.Cursors]::Wait
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $rel = Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $script:UpdateRepo + '/releases/latest') -Headers @{ 'User-Agent' = 'SC-VirusCleaner-gui' } -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
+        $latest = ([string]$rel.tag_name).TrimStart('v')
+    } catch { $err = $_.Exception.Message }
+    finally { $win.Cursor = $null }
+    if (-not $latest) {
+        Add-ConsoleNote ('Get latest version: GitHub could not be reached. ' + $err)
+        [void](Show-Dialog -Id 'UpdateOffline' -Title 'Get latest version' -Message 'Could not reach GitHub to check for a newer version. This PC may be offline (expected during Part 2, Offline). Try again once it is online.' -Detail $err -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
+        return
+    }
+    if ($latest -eq $script:Version) {
+        Add-ConsoleNote ('Get latest version: v' + $script:Version + ' is already the newest release.')
+        [void](Show-Dialog -Id 'UpdateCurrent' -Title 'Get latest version' -Message ('You already have the newest version (v' + $script:Version + ').') -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
+        return
+    }
+    $r = Show-Dialog -Id 'UpdateConfirm' -Title 'Get latest version' `
+        -Message ('This copy is v' + $script:Version + '. The newest release is v' + $latest + '.' + "`r`n`r`n" +
+            'Download v' + $latest + ' now? It is saved to Desktop\SC-VirusCleaner\v' + $latest + ' and opens in a new window when the download finishes (it asks for administrator rights again). This window stays open; close it once the new one is up.') -Buttons @(
+        @{ Text = 'Download v' + $latest; Value = 'go' }, @{ Text = 'Cancel'; Value = 'cancel' })
+    if (-not $r -or $r.Value -ne 'go') { return }
+    # Run the installer in its own console so its progress and any error stay readable.
+    $cmd = "try { & '" + $installer.Replace("'", "''") + "' } catch { Write-Host ('  [ERROR] ' + `$_.Exception.Message) -ForegroundColor Red }`r`n" +
+        "Write-Host ''; Read-Host 'Press Enter to close this window'"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    try {
+        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $enc) -ErrorAction Stop
+        Add-ConsoleNote ('Get latest version: downloading v' + $latest + ' in a separate window.')
+    } catch {
+        Add-ConsoleNote ('Get latest version: could not start the download. ' + $_.Exception.Message)
+    }
+}
+
 # ---- run control -------------------------------------------------------------------------------
 function Get-SelectedMode {
     if ($ui.RbOnline.IsChecked) { return 'Online' }
@@ -1029,9 +1082,20 @@ function Start-Run {
                 -Message ('A completed Offline scan was found on this PC. Continuing it online is the default thing to do after the first Offline scan: it keeps the Offline evidence and folder, runs your chosen antivirus scanners, checks persistence again, and offers antivirus uninstall. It updates the combined report. ' + $(if ($share) { 'The updated report is shared at the end.' } else { 'The updated report stays local because sharing is unticked.' }) + "`r`n`r`n" +
                     'ScreenConnect detection and removal are not repeated. You choose the scans; KVRT can run again. Online may download tools. Cancel or close to start nothing.') `
                 -Detail ('Completed Offline run: ' + $prior.RunRoot) -Buttons @(
-                @{ Text = 'Continue scan'; Value = 'continue' }, @{ Text = 'Cancel'; Value = 'cancel' })
+                @{ Text = 'Continue rest of the scan'; Value = 'continue' }, @{ Text = 'Cancel'; Value = 'cancel' })
             if (-not $r -or $r.Value -ne 'continue') {
                 Add-ConsoleNote 'No run started: the Online continuation choice was cancelled.'
+                if ($script:AutoStart) { $win.Close() }
+                return
+            }
+            # The Offline half ran with the PC off the network. The rest of the scan downloads the
+            # scanners and shares the report, so the technician reconnects it now. Closing starts nothing.
+            $r = Show-Dialog -Id 'GoOnline' -Title 'Put the machine online now' `
+                -Message ('Please put the machine online now: plug the network cable back in or connect to Wi-Fi.' + "`r`n`r`n" +
+                    'The rest of the scan downloads the antivirus scanners' + $(if ($share) { ' and shares the report at the end' } else { '' }) + ', so it needs the internet.') -Buttons @(
+                @{ Text = 'It is online - continue'; Value = 'online' }, @{ Text = 'Cancel'; Value = 'cancel' })
+            if (-not $r -or $r.Value -ne 'online') {
+                Add-ConsoleNote 'No run started: the put-the-machine-online question was cancelled.'
                 if ($script:AutoStart) { $win.Close() }
                 return
             }
@@ -1226,7 +1290,7 @@ function Complete-Run {
     }
     $tail = ''
     if ($sess.Mode -eq 'Detect') { $tail = ' To remove ScreenConnect, start over and choose Part 2 (Offline).' }
-    elseif ($sess.Mode -eq 'Offline') { $tail = ' Nothing was downloaded or uploaded. When this PC is online, click Continue online (the default next step after the first Offline scan) or start Part 3 (Online) to run the scanners and share the report.' }
+    elseif ($sess.Mode -eq 'Offline') { $tail = ' Nothing was downloaded or uploaded. Next, click Continue rest of the scan (the default next step after the first Offline scan; it asks you to put the PC online) or start Part 3 (Online) to run the scanners and share the report.' }
     # Stage tools: name what is missing even when a download step already warned.
     $stageMissing = @()
     if ($sess.Mode -eq 'Stage') {
@@ -1581,6 +1645,7 @@ $ui.BtnRestart.add_Click({
         $ans = [System.Windows.MessageBox]::Show("The report was opened above. Restart closes apps without warning and may lose unsaved work.`n`nCommand: shutdown /r /t 0 /f`n`nRestart now?", 'SC-VirusCleaner', 'YesNo', 'Warning')
         if ($ans -eq 'Yes') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d /c "shutdown /r /t 0 /f"' }
     })
+$ui.BtnUpdate.add_Click({ Invoke-ToolUpdate })
 $ui.BtnOpenRitRoot.add_Click({ if (Test-Path -LiteralPath $RitRoot -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $RitRoot + '"') } })
 $ui.BtnOpenRun.add_Click({ if ($script:Session -and $script:Session.RunRoot) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:Session.RunRoot + '"') } })
 $ui.BtnOpenReport.add_Click({ if ($script:Session) { $path = Expand-GuiTokens -Session $script:Session -Text '{ShareReport}'; if (Test-Path -LiteralPath $path -PathType Leaf) { Start-Process -FilePath $path } } })
