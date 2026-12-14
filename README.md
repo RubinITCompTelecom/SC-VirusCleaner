@@ -251,8 +251,17 @@ RelayTrap, November 2026) and lists what it finds in the console, `report.html` 
 
 Nothing found is not proof the PC is clean: what could not be checked (for example the Security log
 without administrator rights) is listed as *not checked*. The check only reads; removal is unchanged.
-The list is built into `detect-remote-access.ps1`; a file named `indicators.json` next to it, in the
-same shape, replaces it without a new release.
+The detector includes a built-in list. An optional `indicators.json` beside the script adds campaigns
+or replaces an entire campaign with the same name. Other built-in campaigns stay active. Older
+single-campaign files still work. Schema 2 uses a `campaigns` array, with a name and source URL for
+each campaign. Optional `shared` settings cover `dynamicDnsSuffixes` and `usualRelayPorts`.
+An invalid override produces a warning and the detector uses its built-in list.
+
+The detector reads configuration files from matching installation and data directories under one
+instance ID. Only the primary installation directory is eligible for removal. Signer warnings,
+installer relay details, hidden uninstall entries, and leftover Windows Installer, ClickOnce and
+SafeBoot registrations are for manual review. A valid certificate from a different signer can
+belong to a legitimate on-premises server.
 
 ### The usual job
 
