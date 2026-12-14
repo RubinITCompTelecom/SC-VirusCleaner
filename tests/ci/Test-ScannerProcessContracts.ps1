@@ -234,7 +234,8 @@ else {
     if ($codeOnly -match '/quiet|/silent|/passive|/S\s|/S"') { Add-Failure 'Invoke-AVUninstaller.ps1 appears to pass silent uninstall flags - must be attended only.' }
     if ($text -match 'Windows Defender' -and $text -notmatch 'osExclude') { Add-Failure 'Invoke-AVUninstaller.ps1 does not exclude Windows Defender from removal.' }
     if ($text -notmatch 'winget uninstall -e --id ') { Add-Failure 'Invoke-AVUninstaller.ps1 does not run winget uninstall -e --id for winget-managed products.' }
-    if ($text -notmatch 'accept-package-agreements') { Add-Failure 'Invoke-AVUninstaller.ps1 does not pass --accept-package-agreements to winget uninstall - the uninstall would stall on an agreement prompt.' }
+    if ($text -notmatch 'accept-source-agreements') { Add-Failure 'Invoke-AVUninstaller.ps1 does not pass --accept-source-agreements to winget uninstall.' }
+    if ($codeOnly -match 'accept-package-agreements') { Add-Failure 'Invoke-AVUninstaller.ps1 must not pass --accept-package-agreements to winget uninstall (invalid flag for winget uninstall).' }
     if ($text -notmatch "'Malwarebytes'\s*=\s*'Malwarebytes\.Malwarebytes'") { Add-Failure 'Invoke-AVUninstaller.ps1 missing the Malwarebytes winget package id.' }
     if ($text -notmatch 'function Clear-ProductLeftovers') { Add-Failure 'Invoke-AVUninstaller.ps1 missing the leftover sweep (Clear-ProductLeftovers).' }
     if ($text -notmatch 'av-uninstall-quarantine') { Add-Failure 'Invoke-AVUninstaller.ps1 missing the av-uninstall-quarantine destination.' }

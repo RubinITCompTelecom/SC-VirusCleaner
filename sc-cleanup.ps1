@@ -140,6 +140,9 @@ function Test-UacEnabled {
 function Test-IsServerOS {
     try {
         $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        if ($null -ne $os -and $null -ne $os.ProductType) {
+            return ([int]$os.ProductType -ne 1)
+        }
         $caption = $os.Caption
         return $caption -match '(?i)Server'
     } catch {
@@ -701,7 +704,7 @@ $stage1Result = Invoke-Stage -StageId 1 -StageName 'Snapshot (Before)' -SkipFlag
     $beforeSnapshot = Join-Path $WorkDir 'snapshot_before.json'
     $incidentDaysInt = 0
     if ($IncidentDate) {
-        $incidentDateTime = [DateTime]::Parse($IncidentDate)
+        $incidentDateTime = [DateTime]::Parse($IncidentDate, [System.Globalization.CultureInfo]::InvariantCulture)
         $incidentDaysInt = [int]([math]::Max(0, [math]::Round((Get-Date).Subtract($incidentDateTime).TotalDays)))
     }
 
@@ -1241,7 +1244,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     $beforeSnapshot = $stage1Result.Result.SnapshotPath
     $incidentDaysInt = 0
     if ($IncidentDate) {
-        $incidentDateTime = [DateTime]::Parse($IncidentDate)
+        $incidentDateTime = [DateTime]::Parse($IncidentDate, [System.Globalization.CultureInfo]::InvariantCulture)
         $incidentDaysInt = [int]([math]::Max(0, [math]::Round((Get-Date).Subtract($incidentDateTime).TotalDays)))
     }
 
@@ -1306,6 +1309,14 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     $resurrectionMatches = @()
     if ($diffResult) {
         Write-StageLog "Resurrection detection: checking for re-appearance of removed items..."
+        if ($diffVerdict -eq 'RESURRECTION') {
+            $resurrected = $true
+            foreach ($sp in (Get-JsonItems (Get-PropertyValue $diffResult 'TargetsStillPresent'))) {
+                $spText = [string](Get-PropertyValue $sp 'Target')
+                if (-not $spText) { $spText = [string]$sp }
+                if ($spText -and $resurrectionMatches -notcontains $spText) { $resurrectionMatches += $spText }
+            }
+        }
         $manifestEntries = @()
         if ($manifest -and $manifest.Entries) { $manifestEntries = Get-JsonItems $manifest.Entries }
         foreach ($section in (Get-JsonItems $diffResult.Sections)) {
@@ -1317,7 +1328,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
                     $targetMatch = $target -and ([string]$added).IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
                     $instanceMatch = $instanceId -and ([string]$added).IndexOf($instanceId, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
                     if ($targetMatch -or $instanceMatch) {
-                        $resurrectionMatches += [string]$added
+                        if ($resurrectionMatches -notcontains [string]$added) { $resurrectionMatches += [string]$added }
                         $resurrected = $true
                     }
                 }
@@ -1331,8 +1342,9 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     # with -procmon): the .pml is the evidence that answers "what reinstalled
     # it?" for the paths the diff just flagged.
     $procmonPml = $null
-    if ($stage7Result -and $stage7Result.Result -and $stage7Result.Result.PmlPath -and (Test-Path -LiteralPath $stage7Result.Result.PmlPath)) {
-        $procmonPml = $stage7Result.Result.PmlPath
+    $stage7Pml = if ($stage7Result -and $stage7Result.Result) { Get-PropertyValue $stage7Result.Result 'PmlPath' } else { $null }
+    if ($stage7Pml -and (Test-Path -LiteralPath $stage7Pml)) {
+        $procmonPml = $stage7Pml
     }
     if ($resurrected -and $procmonPml) {
         Write-StageLog ("Procmon capture available: " + $procmonPml) 'Cyan'
@@ -1392,6 +1404,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
             AfterSnapshot=$afterPath;BeforeSnapshot=$beforePath;DiffPath=$failedDiffPath
             Resurrected=$false;DiffResult=$failedDiff;DiffVerdict='INCOMPLETE';DiffIncomplete=$true
             RemovalManifest=(Join-Path $WorkDir 'removal-manifest.json');RemovalManifestData=$null
+            PowerOptionsRepairPath=$null;PowerOptionsRepairExitCode=$null;PowerOptionsRepairAttempted=$false
         }
     }
 }
@@ -1420,7 +1433,7 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     if ($powerOptionsRepairPath -and (Test-Path -LiteralPath $powerOptionsRepairPath -PathType Leaf)) { $repArgs += @('-PowerOptionsRepair', $powerOptionsRepairPath) }
     $reportDiffPath = if ($stage8Result -and $stage8Result.Result -and $stage8Result.Result.DiffPath) { [string]$stage8Result.Result.DiffPath } else { $null }
     if ($reportDiffPath) { $repArgs += @('-DiffPath', $reportDiffPath) }
-    $avUninstallResults = if ($stage6Result -and $stage6Result.Result -and $stage6Result.Result.ResultsPath) { $stage6Result.Result.ResultsPath } else { $null }
+    $avUninstallResults = if ($stage6Result -and $stage6Result.Result) { Get-PropertyValue $stage6Result.Result 'ResultsPath' } else { $null }
     if ($avUninstallResults -and (Test-Path -LiteralPath $avUninstallResults)) { $repArgs += @('-AVUninstall', $avUninstallResults) }
     # Scanner status into the report (docs/06 rules 9-10): pass the results
     # file when Stage 5 ran; pass -ScannersSkipped when -sa suppressed it so
@@ -1466,14 +1479,15 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     if ($findings) {
         $otherTargets = Get-JsonItems (Get-PropertyValue $findings 'OtherTargets')
         foreach ($otherTarget in $otherTargets) {
-            $otherTotal += @(Get-JsonItems (Get-PropertyValue $otherTarget 'Hits')).Count
+            $otherHits = Get-JsonItems (Get-PropertyValue $otherTarget 'Hits')
+            $otherTotal += $otherHits.Count
         }
     }
     $repairPath = $null
     $repairExit = $null
     if ($stage8Result -and $stage8Result.Result) {
-        $repairPath = $stage8Result.Result.PowerOptionsRepairPath
-        $repairExit = $stage8Result.Result.PowerOptionsRepairExitCode
+        $repairPath = Get-PropertyValue $stage8Result.Result 'PowerOptionsRepairPath'
+        $repairExit = Get-PropertyValue $stage8Result.Result 'PowerOptionsRepairExitCode'
     }
     $summary = @{
         GeneratedUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')

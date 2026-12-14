@@ -24,7 +24,7 @@
       "Phases": ["ALL", "OFFLINE", "DETECT"],
       "Calls": [
         { "Script": "preflight.ps1", "Args": ["-WorkingRoot", "{RunRoot}", "{@PreflightArgs}"],
-          "OnNonZero": "Stop", "StopMessage": "Preflight failed. No detection or removal will run." }
+          "OnMissing": "Stop", "OnNonZero": "Stop", "StopMessage": "Preflight failed. No detection or removal will run." }
       ]
     },
     {
@@ -32,7 +32,7 @@
       "Phases": ["ALL", "OFFLINE", "DETECT"],
       "Calls": [
         { "Script": "collect-snapshot.ps1", "Args": ["-Label", "before", "-OutFile", "{RunRoot}\\snapshot_before.json", "-Quiet"],
-          "OnNonZero": "Stop", "RequireOutput": "{RunRoot}\\snapshot_before.json",
+          "OnMissing": "Stop", "OnNonZero": "Stop", "RequireOutput": "{RunRoot}\\snapshot_before.json",
           "StopMessage": "Before-snapshot failed or was not written. No removal will run." }
       ]
     },
@@ -42,7 +42,7 @@
       "Calls": [
         { "Script": "detect-remote-access.ps1",
           "Args": ["-All", "-NoPause", "-NoZip", "-NoReportShare", "-OutRoot", "{RunRoot}\\detect", "-TranscriptCopyDir", "{RunRoot}"],
-          "OnNonZero": "Stop", "After": "FindFindings",
+          "OnMissing": "Stop", "OnNonZero": "Stop", "After": "FindFindings",
           "StopMessage": "Detection failed. No removal will run and no historical findings will be used." }
       ]
     },

@@ -25,7 +25,11 @@
 
 param(
     # Where to write results. A timestamped subfolder is created under here.
-    [string]$OutRoot = "$env:USERPROFILE\Desktop\RemoteAccessScan",
+    [string]$OutRoot = $(
+        $desk = [Environment]::GetFolderPath('Desktop')
+        if ([string]::IsNullOrWhiteSpace($desk)) { $desk = $env:TEMP }
+        Join-Path $desk 'RemoteAccessScan'
+    ),
 
     # Only scan these target ids (comma separated). Overrides targets.json.
     [string[]]$Target,
@@ -2853,7 +2857,9 @@ function Get-ScAdditionalActivityEvents {
 # ===========================================================================
 # MAIN
 # ===========================================================================
-$transcriptPath = "$env:USERPROFILE\Desktop\detect-remote-access_$(Get-Date -Format 'yyyy-MM-dd_HHmmss').log"
+$desktopDir = [Environment]::GetFolderPath('Desktop')
+if ([string]::IsNullOrWhiteSpace($desktopDir)) { $desktopDir = $env:TEMP }
+$transcriptPath = Join-Path $desktopDir ("detect-remote-access_" + (Get-Date -Format 'yyyy-MM-dd_HHmmss') + ".log")
 try { Start-Transcript -Path $transcriptPath -Force | Out-Null } catch { }
 
 $script:RunExitCode = 0
@@ -3368,7 +3374,7 @@ try {
 
     # --- Zip to Desktop (same convention as the log pullers) ---
     if (-not $NoZip) {
-        $zipPath = "$env:USERPROFILE\Desktop\RemoteAccessScan_$env:COMPUTERNAME`_$stamp.zip"
+        $zipPath = Join-Path $desktopDir ("RemoteAccessScan_" + $env:COMPUTERNAME + "_" + $stamp + ".zip")
         try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
             [System.IO.Compression.ZipFile]::CreateFromDirectory($outDir, $zipPath)

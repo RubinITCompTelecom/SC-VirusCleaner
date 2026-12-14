@@ -275,7 +275,8 @@ function Get-SccBoundedScriptFiles {
                 }
                 if($extensions -notcontains $entry.Extension.ToLowerInvariant() -or $entry.FullName -match $noise){continue}
                 $hash=$null
-                if($entry.Length -le $script:InventoryMaxHashBytes){try{$hash=(Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256 -ErrorAction Stop).Hash}catch{[void]$errors.Add(('File hash {0}: {1}' -f $entry.FullName,$_.Exception.Message))}}
+                $isCloudPlaceholder = (([int]$entry.Attributes) -band 0x441000) -ne 0 -or (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
+                if(-not $isCloudPlaceholder -and $entry.Length -le $script:InventoryMaxHashBytes){try{$hash=(Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256 -ErrorAction Stop).Hash}catch{[void]$errors.Add(('File hash {0}: {1}' -f $entry.FullName,$_.Exception.Message))}}
                 [void]$items.Add([pscustomobject]@{Path=$entry.FullName;Length=$entry.Length;CreatedUtc=$entry.CreationTimeUtc;ModifiedUtc=$entry.LastWriteTimeUtc;SHA256=$hash})
             }
             if($truncated){break}
@@ -360,9 +361,33 @@ function Get-SccScriptSweepRoots {
     foreach($root in @($env:ProgramData,$env:ProgramFiles,${env:ProgramFiles(x86)})){if($root){[void]$roots.Add($root)}}
     @($roots.ToArray())
 }
+function Get-SccLocalAdministrators {
+    $adminGroupName = 'Administrators'
+    try {
+        $sidObj = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+        $nt = $sidObj.Translate([System.Security.Principal.NTAccount]).Value
+        if ($nt -and $nt.Contains('\')) { $adminGroupName = $nt.Split('\', 2)[1] }
+        elseif ($nt) { $adminGroupName = $nt }
+    } catch { }
+    try {
+        return @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Select-Object Name,ObjectClass,PrincipalSource)
+    } catch {
+        # Get-LocalGroupMember throws on orphaned SIDs in some Windows builds; fall back to ADSI.
+        $group = [ADSI]("WinNT://./$adminGroupName,group")
+        $members = @()
+        foreach ($m in @($group.Invoke('Members'))) {
+            $mPath = ''
+            $mClass = ''
+            try { $mPath = [string]$m.GetType().InvokeMember('AdsPath', 'GetProperty', $null, $m, $null) } catch { }
+            try { $mClass = [string]$m.GetType().InvokeMember('Class', 'GetProperty', $null, $m, $null) } catch { }
+            $members += [pscustomobject]@{ Name = $mPath; ObjectClass = $mClass; PrincipalSource = 'ADSI' }
+        }
+        return $members
+    }
+}
 function Get-SccPersistenceInventory {
     [CmdletBinding()]
-    param([Parameter(Mandatory=$true)][string]$OutDir)
+    param([Parameter(Mandatory=$true)][string]$OutDir,[int]$TotalTimeoutSeconds=$script:InventoryMaxCollectionSeconds)
     Assert-SccInventoryPath $OutDir
     $inventoryFile=Join-Path $OutDir 'inventory.json'
     if(Test-Path -LiteralPath $inventoryFile){throw 'Existing persistence inventory is not overwritten; use a fresh run.'}
@@ -415,7 +440,7 @@ function Get-SccPersistenceInventory {
       Logons={Get-SccXPathEventRecords -LogName 'Security' -XPath (Get-SccLogonXPath -Days 14) -Maximum 500 | ForEach-Object {$event=$_;$data=@{};try{$xml=[xml]$event.ToXml();foreach($d in $xml.Event.EventData.Data){$data[$d.Name]=$d.'#text'}}catch{};if(@('2','7','10','11') -contains [string]$data.LogonType){[pscustomobject]@{Time=$event.TimeCreated;LogonType=$data.LogonType;User=$data.TargetUserName;IP=$data.IpAddress;Process=$data.ProcessName}}}}
       RdpEvents={foreach($spec in @(@('Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational',1149),@('Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',21,22,24,25))){Get-SccEventRecords -Filter @{LogName=$spec[0];Id=@($spec|Select-Object -Skip 1);StartTime=(Get-Date).AddDays(-14)} -Maximum 400 | Select-Object TimeCreated,Id,Message}}
       Accounts={Get-LocalUser -ErrorAction Stop | Select-Object Name,Enabled,LastLogon,PasswordLastSet,Description}
-      LocalAdministrators={Get-LocalGroupMember -Group 'Administrators' -ErrorAction Stop | Select-Object Name,ObjectClass,PrincipalSource}
+      LocalAdministrators={Get-SccLocalAdministrators}
       RemoteTools={Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Stop | Where-Object {(Get-SccPropertyValue $_ 'DisplayName') -match '(?i)AnyDesk|TeamViewer|Splashtop|ScreenConnect|ConnectWise|RustDesk|UltraVNC|TightVNC|RealVNC|LogMeIn|Ammyy|Supremo|Chrome Remote|Atera|NetSupport|RemotePC|Radmin|DWService|MeshAgent|Zoho.?Assist|Action1|Level\.io|Datto|Kaseya|N-able|Syncro|Pulseway'} | Select-Object DisplayName,DisplayVersion,InstallDate,Publisher}
       RemoteToolServices={Get-Service -ErrorAction Stop | Where-Object { $serviceName=(Get-SccPropertyValue $_ 'Name'); $serviceDisplay=(Get-SccPropertyValue $_ 'DisplayName'); $remotePattern='(?i)AnyDesk|TeamViewer|ScreenConnect|ConnectWise|RustDesk|VNC|Splashtop|Atera|Kaseya|MeshAgent'; ([string]$serviceName -match $remotePattern) -or ([string]$serviceDisplay -match $remotePattern) } | Select-Object Name,DisplayName,Status,StartType}
       Hosts={Get-SccHostsLines -Path (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts')}
@@ -434,7 +459,7 @@ function Get-SccPersistenceInventory {
     $sections.ScriptFiles=New-SccSection -Status $(if($scripts.Truncated -or $scripts.Errors.Count){'Incomplete'}else{'Complete'}) -Items $scripts.Items -Errors $scripts.Errors -Limits $scripts.Limits
     foreach($e in $scripts.Errors){[void]$errors.Add($e)};if($scripts.Truncated){[void]$errors.Add('ScriptFiles: bounded file/time cap reached; scan truncated')}
     $sections.PrivacyOmissions=New-SccSection -Items @('No raw script samples collected.','PowerShell shell/history content omitted for privacy.','Offline user registry hives are not mounted; unloaded profiles are explicit coverage gaps.')
-    if($started.Elapsed.TotalSeconds -ge $script:InventoryMaxCollectionSeconds){[void]$errors.Add('Overall collection exceeded configured time budget; later sections may be partial')}
+    if($TotalTimeoutSeconds -gt 0 -and $started.Elapsed.TotalSeconds -ge $TotalTimeoutSeconds){[void]$errors.Add('Overall collection exceeded configured time budget; later sections may be partial')}
     $status=if($errors.Count){'Incomplete'}else{'Complete'}
     $runId=Split-Path (Split-Path $OutDir -Parent) -Leaf
     $result=[pscustomobject]@{SchemaVersion=1;RunId=$runId;ComputerName=$env:COMPUTERNAME;GeneratedUtc=[DateTime]::UtcNow.ToString('o');Status=$status;Errors=@($errors.ToArray());Sections=[pscustomobject]$sections;Findings=@($findings.ToArray());Counts=[pscustomobject]@{Findings=$findings.Count;ScriptFiles=$scripts.Items.Count}}

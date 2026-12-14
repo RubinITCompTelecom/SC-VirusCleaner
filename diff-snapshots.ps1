@@ -79,7 +79,7 @@ function Read-Snapshot {
         throw "$Role file not found: $Path"
     }
     try {
-        $obj = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        $obj = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
         throw "$Role file is not valid JSON ($Path): $($_.Exception.Message)"
     }
@@ -156,7 +156,11 @@ function Get-CollectionStatus {
         if ($sec -and ($nonGating -contains $sec)) { $informational.Add($e) } else { $gating.Add($e) }
     }
     $complete = $false
-    if ($null -ne $Snapshot) {
+    $sectionsProp = if ($null -ne $Snapshot) { $Snapshot.PSObject.Properties['Sections'] } else { $null }
+    $hasSections = ($null -ne $sectionsProp -and $null -ne $sectionsProp.Value -and @($sectionsProp.Value.PSObject.Properties).Count -gt 0)
+    if ($null -ne $Snapshot -and -not $hasSections) {
+        $gating.Add([pscustomobject]@{ Section = 'Snapshot'; Error = 'Snapshot has no Sections data' })
+    } elseif ($null -ne $Snapshot) {
         $flagProp = $Snapshot.PSObject.Properties['CollectionComplete']
         if ($flagProp -and [bool]$flagProp.Value) {
             $complete = $true

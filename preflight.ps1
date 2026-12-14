@@ -132,6 +132,14 @@ function Get-OsCaptionSafe {
 
 function Test-IsServerOs {
     param([string]$Caption)
+    if ($env:OS -eq 'Windows_NT') {
+        try {
+            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+            if ($null -ne $os -and $null -ne $os.ProductType) {
+                return ([int]$os.ProductType -ne 1)
+            }
+        } catch { }
+    }
     return ($Caption -match '(?i)windows\s+server')
 }
 

@@ -830,7 +830,8 @@ function Show-Findings {
         [void]$ui.CardsHost.Children.Add($hint)
     }
     foreach ($inst in $view.Instances) { [void]$ui.CardsHost.Children.Add((New-InstanceCard -Inst $inst -Total $n -Choose:$Choose)) }
-    if (@($view.InstallerFiles).Count -gt 0) {
+    $script:FindingsInstallerCount = @($view.InstallerFiles).Count
+    if ($script:FindingsInstallerCount -gt 0) {
         $ih = New-Object System.Windows.Controls.TextBlock
         $ih.Text = 'ScreenConnect installer files in user folders: ' + @($view.InstallerFiles).Count + ' (you choose which ones to quarantine when you confirm the removal)'
         $ih.FontWeight = 'SemiBold'; $ih.TextWrapping = 'Wrap'; $ih.Margin = New-Object System.Windows.Thickness(0, 6, 0, 4)
@@ -870,8 +871,14 @@ function Update-ReviewSummary {
     if (-not $script:KeepRows -or @($script:KeepRows).Count -eq 0) { return }
     $keep = @($script:KeepRows | Where-Object { $_.Keep.IsChecked }).Count
     $rem = @($script:KeepRows).Count - $keep
-    $ui.ReviewSummary.Text = 'Remove ' + $rem + ', keep ' + $keep + '.' + $(if ($rem -eq 0) { ' Nothing will be removed.' } else { ' You will be asked to confirm before anything is removed.' })
-    $ui.BtnReviewContinue.Content = $(if ($rem -eq 0) { 'Continue (remove nothing)' } else { 'Continue to removal' })
+    $instCount = if ($script:FindingsInstallerCount) { [int]$script:FindingsInstallerCount } else { 0 }
+    if ($rem -eq 0 -and $instCount -gt 0) {
+        $ui.ReviewSummary.Text = 'Remove 0 instances, keep ' + $keep + ' (' + $instCount + ' installer file(s) will be reviewed next).'
+        $ui.BtnReviewContinue.Content = 'Continue to installer review'
+    } else {
+        $ui.ReviewSummary.Text = 'Remove ' + $rem + ', keep ' + $keep + '.' + $(if ($rem -eq 0) { ' Nothing will be removed.' } else { ' You will be asked to confirm before anything is removed.' })
+        $ui.BtnReviewContinue.Content = $(if ($rem -eq 0) { 'Continue (remove nothing)' } else { 'Continue to removal' })
+    }
 }
 
 function Show-Panel {
@@ -1269,6 +1276,7 @@ function Add-SummaryLine {
         [void]$ui.CardsHost.Children.Add($tb)
         $box = New-Object System.Windows.Controls.TextBox
         $box.Text = $Value; $box.IsReadOnly = $true; $box.BorderThickness = New-Object System.Windows.Thickness(0); $box.Background = [System.Windows.Media.Brushes]::Transparent
+        $box.Foreground = Get-Brush 'Foreground'; $box.CaretBrush = Get-Brush 'Foreground'
         [void]$ui.CardsHost.Children.Add($box)
         return
     }
@@ -1428,9 +1436,14 @@ function Invoke-Tick {
                 Add-ConsoleNote ('Running step ' + $a.StepId + ' again at the technician''s request.')
                 Add-ConsoleLines @('', ('=== Step ' + $a.StepId + ': ' + $a.Title + ' (again) ==='))
                 $script:PersistenceOutput = ''; $script:PersistenceSelectionText = ''
-                $script:Child = Start-GuiChild -ScriptPath $a.ScriptPath -ArgumentList $a.Args -WorkingDirectory $script:Session.ToolRoot
-                $script:CloseLock = [bool]$a.Destructive
-                return
+                if ($a.StepId -in @('9b', '9o')) { $script:ShareUrl = $null; $script:ShareSkipped = $null }
+                try {
+                    $script:Child = Start-GuiChild -ScriptPath $a.ScriptPath -ArgumentList $a.Args -WorkingDirectory $script:Session.ToolRoot
+                    $script:CloseLock = [bool]$a.Destructive
+                    return
+                } catch {
+                    Add-ConsoleNote ('Could not restart step ' + $a.StepId + ': ' + $_.Exception.Message)
+                }
             }
         }
         $o = Complete-GuiAction -Session $script:Session -Action $a -ExitCode ([int]$u.ExitCode)

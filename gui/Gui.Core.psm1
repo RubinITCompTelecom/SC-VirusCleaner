@@ -283,7 +283,11 @@ function Resolve-GuiListToken {
     param($Session, [string]$Name)
     $phase = $Session.Phase
     switch ($Name) {
-        'PreflightArgs' { if ($phase -eq 'OFFLINE' -or $phase -eq 'DETECT') { return @('-SkipToolPack') }; return @() }
+        'PreflightArgs' {
+            if ($phase -eq 'DETECT') { return @('-SkipToolPack', '-SkipRestore') }
+            if ($phase -eq 'OFFLINE') { return @('-SkipToolPack') }
+            return @()
+        }
         'PersistArgs'   { if ($phase -eq 'OFFLINE' -or $phase -eq 'ONLINE') { return @('-InventorySectionTimeoutSeconds', '240', '-InventoryTotalTimeoutSeconds', '600') }; return @() }
         'AfterScansReportArgs' {
             # Online report evidence is selected from this run root only.
@@ -778,13 +782,16 @@ function Receive-GuiChildStream {
     if ($IsError) { $task = $Child.ErrTask; $buf = $Child.ErrBuf; $reader = $Child.Process.StandardError }
     else { $task = $Child.OutTask; $buf = $Child.OutBuf; $reader = $Child.Process.StandardOutput }
     $eof = $(if ($IsError) { $Child.ErrEof } else { $Child.OutEof })
-    while ((-not $eof) -and $task.IsCompleted) {
+    $chunks = 0
+    $maxChunksPerTick = 32
+    while ((-not $eof) -and $task.IsCompleted -and $chunks -lt $maxChunksPerTick) {
         $n = 0
         if (-not $task.IsFaulted -and -not $task.IsCanceled) { $n = $task.Result }
         if ($n -le 0) { $eof = $true; break }
         # (Not $buf[0..($n - 1)]: that boxes every character on its way through the range operator.)
         Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList $buf, 0, $n) -IsError $IsError
         $task = $reader.ReadAsync($buf, 0, $buf.Length)
+        $chunks++
     }
     if ($IsError) { $Child.ErrTask = $task; $Child.ErrEof = $eof } else { $Child.OutTask = $task; $Child.OutEof = $eof }
 }

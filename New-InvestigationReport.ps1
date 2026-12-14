@@ -175,7 +175,7 @@ if (-not (Test-Path -LiteralPath $FindingsJson)) {
     throw "Findings file not found: $FindingsJson"
 }
 
-$rawText = Get-Content -LiteralPath $FindingsJson -Raw
+$rawText = Get-Content -LiteralPath $FindingsJson -Raw -Encoding UTF8
 try {
     $findings = $rawText | ConvertFrom-Json
 } catch {
@@ -214,7 +214,7 @@ $removalManifestError = $null
 if ($RemovalManifest) {
     if (Test-Path -LiteralPath $RemovalManifest) {
         try {
-            $manifestObject = (Get-Content -LiteralPath $RemovalManifest -Raw) | ConvertFrom-Json
+            $manifestObject = (Get-Content -LiteralPath $RemovalManifest -Raw -Encoding UTF8) | ConvertFrom-Json
             $removalEntries = @(Get-Items (Get-Prop $manifestObject 'Entries'))
         }
         catch { $removalManifestError = $_.Exception.Message }
@@ -226,7 +226,7 @@ $diffError = $null
 if ($DiffPath) {
     if (Test-Path -LiteralPath $DiffPath) {
         try {
-            $diffData = (Get-Content -LiteralPath $DiffPath -Raw) | ConvertFrom-Json
+            $diffData = (Get-Content -LiteralPath $DiffPath -Raw -Encoding UTF8) | ConvertFrom-Json
             $beforeFlag = Get-Prop $diffData 'BeforeCollectionComplete'
             $afterFlag = Get-Prop $diffData 'AfterCollectionComplete'
             $verdict = [string](Get-Prop $diffData 'Verdict')
@@ -240,9 +240,7 @@ if ($DiffPath) {
                 -not $diffData.PSObject.Properties['AfterCollectionErrors']) {
                 throw 'Diff completeness metadata is missing or invalid; this comparison cannot be verified.'
             }
-            if (-not $beforeFlag -or -not $afterFlag -or
-                @(Get-Items (Get-Prop $diffData 'BeforeCollectionErrors')).Count -gt 0 -or
-                @(Get-Items (Get-Prop $diffData 'AfterCollectionErrors')).Count -gt 0) {
+            if ($verdict -cne 'RESURRECTION' -and (-not $beforeFlag -or -not $afterFlag)) {
                 $diffData.Verdict = 'INCOMPLETE'
             }
         }
@@ -661,7 +659,7 @@ if ($null -eq $scResult) {
     $keptKeys = @{}
     if ($KeptInstances -and (Test-Path -LiteralPath $KeptInstances)) {
         try {
-            $keptDoc = (Get-Content -LiteralPath $KeptInstances -Raw) | ConvertFrom-Json
+            $keptDoc = (Get-Content -LiteralPath $KeptInstances -Raw -Encoding UTF8) | ConvertFrom-Json
             foreach ($ki in @(Get-Items (Get-Prop $keptDoc 'Kept'))) {
                 $kid = Get-Prop $ki 'Identifier'
                 if (-not $kid) { $kid = Get-Prop $ki 'Key' }
@@ -691,7 +689,7 @@ if ($scInstallerFiles.Count -gt 0) {
     $leftPaths = @{}
     if ($KeptInstances -and (Test-Path -LiteralPath $KeptInstances)) {
         try {
-            $leftDoc = (Get-Content -LiteralPath $KeptInstances -Raw) | ConvertFrom-Json
+            $leftDoc = (Get-Content -LiteralPath $KeptInstances -Raw -Encoding UTF8) | ConvertFrom-Json
             foreach ($lf in @(Get-Items (Get-Prop $leftDoc 'LeftInstallerFiles'))) {
                 $lp = [string](Get-Prop $lf 'Path')
                 if ($lp) { $leftPaths[$lp.ToLowerInvariant()] = $true }
@@ -825,7 +823,7 @@ if ($AVUninstall) {
     $avData = $null
     $avError = $null
     if (Test-Path -LiteralPath $AVUninstall) {
-        try { $avData = (Get-Content -LiteralPath $AVUninstall -Raw) | ConvertFrom-Json }
+        try { $avData = (Get-Content -LiteralPath $AVUninstall -Raw -Encoding UTF8) | ConvertFrom-Json }
         catch { $avError = $_.Exception.Message }
     } else { $avError = "results file not found: $AVUninstall" }
 
@@ -882,7 +880,7 @@ if ($ScannerSummary -or $ScannersSkipped) {
         $scannerData = $null
         $scannerError = $null
         if (Test-Path -LiteralPath $ScannerSummary) {
-            try { $scannerData = (Get-Content -LiteralPath $ScannerSummary -Raw) | ConvertFrom-Json }
+            try { $scannerData = (Get-Content -LiteralPath $ScannerSummary -Raw -Encoding UTF8) | ConvertFrom-Json }
             catch { $scannerError = $_.Exception.Message }
         } else { $scannerError = "results file not found: $ScannerSummary" }
 
@@ -896,7 +894,7 @@ if ($ScannerSummary -or $ScannersSkipped) {
             $scannerFindings = $null
             $fPath = [string](Get-Prop $s 'FindingsPath')
             if ($fPath -and (Test-Path -LiteralPath $fPath)) {
-                try { $scannerFindings = (Get-Content -LiteralPath $fPath -Raw) | ConvertFrom-Json } catch { }
+                try { $scannerFindings = (Get-Content -LiteralPath $fPath -Raw -Encoding UTF8) | ConvertFrom-Json } catch { }
             }
             if (-not $scannerFindings) {
                 $fObj = Get-Prop $s 'Findings'
@@ -1230,6 +1228,8 @@ $css = @'
   --ok-text: #275c31;
 }
 * { box-sizing: border-box; }
+td, code, pre { unicode-bidi: isolate; }
+code, pre { direction: ltr; }
 body {
   font-family: Segoe UI, Arial, Helvetica, sans-serif;
   color: var(--ink);
@@ -1331,7 +1331,7 @@ if ($PowerOptionsRepair) {
         $repairError = 'Repair result file is missing or is not a file.'
     } else {
         try {
-            $repairData = (Get-Content -LiteralPath $PowerOptionsRepair -Raw -ErrorAction Stop) | ConvertFrom-Json -ErrorAction Stop
+            $repairData = (Get-Content -LiteralPath $PowerOptionsRepair -Raw -Encoding UTF8 -ErrorAction Stop) | ConvertFrom-Json -ErrorAction Stop
             if ($null -eq $repairData -or $repairData -isnot [System.Management.Automation.PSCustomObject]) { throw 'Repair evidence must be a JSON object.' }
             $rawActions = Get-Prop $repairData 'Actions'
             if ($null -ne $rawActions -and $rawActions -isnot [System.Array] -and $rawActions -isnot [System.Management.Automation.PSCustomObject]) { throw 'Actions must be an array or object.' }
