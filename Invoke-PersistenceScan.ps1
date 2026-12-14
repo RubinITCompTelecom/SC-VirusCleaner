@@ -80,11 +80,12 @@ function Invoke-SccInventoryWorker {
         # A worker whose script cannot be resolved at all never runs a native
         # command, so $LASTEXITCODE stays null and a bare "exit $LASTEXITCODE"
         # would report success. Refuse explicitly instead.
-        $psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& $env:SCC_INVENTORY_WORKER -OutDir $env:SCC_INVENTORY_OUTDIR; if ($null -eq $LASTEXITCODE) { exit 1 } else { exit $LASTEXITCODE }"'
+        $psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& $env:SCC_INVENTORY_WORKER -OutDir $env:SCC_INVENTORY_OUTDIR -TotalTimeoutSeconds ([int]$env:SCC_INVENTORY_TOTAL_TIMEOUT); if ($null -eq $LASTEXITCODE) { exit 1 } else { exit $LASTEXITCODE }"'
         $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
         $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
         $psi.EnvironmentVariables['SCC_INVENTORY_WORKER']=$worker
         $psi.EnvironmentVariables['SCC_INVENTORY_OUTDIR']=$OutDir
+        $psi.EnvironmentVariables['SCC_INVENTORY_TOTAL_TIMEOUT']=[string]$TotalTimeoutSeconds
         $process=[Diagnostics.Process]::Start($psi)
         if(-not $process){throw 'Inventory worker did not start.'}
         $stdout=$process.StandardOutput.ReadLineAsync();$stderr=$process.StandardError.ReadLineAsync()
@@ -159,7 +160,7 @@ if($RollbackReady) {
     $master=Join-Path $WorkDir 'master.log'
     if(Test-Path -LiteralPath $master -PathType Leaf) {
         $masterText=Get-Content -LiteralPath $master -Raw -ErrorAction Stop
-        if($masterText -match '(?m)^Restore point: Created\r?$') {
+        if($masterText -match '(?m)^Restore point: (Created|SKIPPED \(throttled\).*)\r?$') {
             $rollbackOk=$true
             foreach($name in @('HKLM_SOFTWARE.reg','HKLM_SYSTEM.reg','HKCU_SOFTWARE.reg')) {
                 $hive=Join-Path (Join-Path $WorkDir 'registry_hives') $name

@@ -189,19 +189,57 @@ Write-Line "Reviewing: $FindingsJson" 'Cyan'
 $findings = Get-Content -LiteralPath $FindingsJson -Raw | ConvertFrom-Json
 $sc = Get-Prop $findings 'ScreenConnect'
 $instances = @()
+$renamedInstances = @()
+$reviewFindings = @()
 # ScreenConnect installer files left in user folders (Downloads, Desktop,
 # Documents, Temp). They are never "kept": a leftover installer is not an
 # installed support agent. They are quarantined with the instances.
 $installerFiles = @()
 if ($sc) {
     $raw = Get-Prop $sc 'Instances'
-    $instances = Get-JsonItems $raw
+    $allInstances = Get-JsonItems $raw
+    $instances = @($allInstances | Where-Object { -not [bool](Get-Prop $_ 'Renamed') })
+    $renamedInstances = @($allInstances | Where-Object { [bool](Get-Prop $_ 'Renamed') })
     $installerFiles = Get-JsonItems (Get-Prop $sc 'InstallerFiles')
+    $reviewFindings = Get-JsonItems (Get-Prop $sc 'ReviewFindings')
+}
+
+if ($renamedInstances.Count -gt 0) {
+    Write-Line ""
+    Write-Line ("WARNING: " + $renamedInstances.Count + " RENAMED ScreenConnect copy(ies) detected (skipped by automatic removal - remove by hand):") 'Red'
+    foreach ($ri in $renamedInstances) {
+        $rid = Get-InstanceIdentifier $ri 0
+        $rsvc = Get-Prop $ri 'ServiceName'
+        $rexe = Get-Prop $ri 'MainExe'
+        $rhost = Get-Prop $ri 'RelayHost'
+        Write-Line ("    ! " + $rid + $(if ($rsvc) { "  service=" + $rsvc } else { '' }) + $(if ($rhost) { "  relay=" + $rhost } else { '' })) 'Yellow'
+        if ($rexe) { Write-Line ("        Executable: " + $rexe) 'Gray' }
+    }
+}
+if ($reviewFindings.Count -gt 0) {
+    Write-Line ("NOTE: " + $reviewFindings.Count + " review-only ScreenConnect finding(s) recorded in findings.json (not auto-removed; see report).") 'Yellow'
+}
+
+function Exit-Review {
+    param([int]$Code = 0)
+    if ($renamedInstances.Count -gt 0) {
+        Write-Line ("NOT REMOVED (renamed copy - remove by hand): " + $renamedInstances.Count + " instance(s) were skipped by automatic removal:") 'Red'
+        foreach ($ri in $renamedInstances) { Write-Line ("  - " + (Get-InstanceIdentifier $ri 0)) 'Red' }
+        if ($Code -eq 0) { $Code = 1 }
+    }
+    exit $Code
 }
 
 if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0) {
-    Write-Line "No live ScreenConnect instances in these findings - nothing to remove." 'Green'
-    exit 0
+    if ($renamedInstances.Count -gt 0) {
+        Exit-Review -Code 1
+    } elseif ($reviewFindings.Count -gt 0) {
+        Write-Line "No automatically removable ScreenConnect instances - review the findings above." 'Yellow'
+        exit 0
+    } else {
+        Write-Line "No live ScreenConnect instances in these findings - nothing to remove." 'Green'
+        exit 0
+    }
 }
 
 $selectMode = ([bool]$SelectKeep) -or (@($KeepIdentifier | Where-Object { $_ }).Count -gt 0)
@@ -382,7 +420,7 @@ if ($selectMode -and $removeInstances.Count -eq 0 -and $installerFiles.Count -eq
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Every detected instance was kept - nothing to remove. Recorded in kept-instances.json." 'Green'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # --- Confirmation -----------------------------------------------------------
@@ -409,7 +447,15 @@ $confirmed = $false
 $skipInstallerIdx = @()
 do {
     if ($selectMode) { Write-Host 'Remove the instances that are NOT kept? [y/N]' -NoNewline } else { Write-Host 'Remove all detected ScreenConnect instances? [y/N]' -NoNewline }
-    $answer = ConvertFrom-RemoveAnswer -Text ([string](Read-Host)) -InstallerCount $installerFiles.Count
+    $response = [string](Read-Host)
+    # The GUI's explicit Skip quarantine records the choice. Closing the dialog sends plain n.
+    if ($response -ceq 'n keep' -and $removeInstances.Count -eq 0 -and $installerFiles.Count -gt 0) {
+        $leftInstallerFiles = @($installerFiles)
+        Save-KeptInstances -Dir $WorkDir
+        Write-Line 'Quarantine skipped. Recorded in kept-instances.json.' 'Green'
+        Exit-Review -Code 0
+    }
+    $answer = ConvertFrom-RemoveAnswer -Text $response -InstallerCount $installerFiles.Count
     if (-not $answer.Ok -and $answer.Message) { Write-Line ("  " + $answer.Message) 'Red' }
 } while (-not $answer.Ok)
 $confirmed = [bool]$answer.Confirmed
@@ -417,7 +463,7 @@ $skipInstallerIdx = @($answer.SkipIndexes)
 
 if (-not $confirmed) {
     Write-Line "Confirmation not given - nothing was removed." 'Yellow'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # Installer files the technician chose to leave in place are taken out of the plan here, so the
@@ -438,7 +484,7 @@ if ($removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0) {
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Nothing left to remove: every instance was kept and every installer file was left in place. Recorded in kept-instances.json." 'Green'
-    exit 0
+    Exit-Review -Code 0
 }
 
 # --- Write the plan ---------------------------------------------------------
@@ -524,10 +570,16 @@ if (Test-Path -LiteralPath $manifestFile) {
     }
 }
 
-if ($unverifiedIds.Count -gt 0) {
+if ($unverifiedIds.Count -gt 0 -or $renamedInstances.Count -gt 0) {
     if ($rc -eq 0) { $rc = 1 }
-    Write-Line ("NOT REMOVED: " + $unverifiedIds.Count + " instance(s) could not be verified as ScreenConnect and were left installed:") 'Red'
-    foreach ($id in $unverifiedIds) { Write-Line ("  - " + $id) 'Red' }
+    if ($unverifiedIds.Count -gt 0) {
+        Write-Line ("NOT REMOVED: " + $unverifiedIds.Count + " instance(s) could not be verified as ScreenConnect and were left installed:") 'Red'
+        foreach ($id in $unverifiedIds) { Write-Line ("  - " + $id) 'Red' }
+    }
+    if ($renamedInstances.Count -gt 0) {
+        Write-Line ("NOT REMOVED (renamed copy - remove by hand): " + $renamedInstances.Count + " instance(s) were skipped by automatic removal:") 'Red'
+        foreach ($ri in $renamedInstances) { Write-Line ("  - " + (Get-InstanceIdentifier $ri 0)) 'Red' }
+    }
     Write-Line ("Removal is NOT complete (exit " + $rc + "). Check removal-manifest.json / removal-report.txt under:") 'Red'
     Write-Line ("  " + $WorkDir) 'Red'
 } elseif ($rc -eq 0) {

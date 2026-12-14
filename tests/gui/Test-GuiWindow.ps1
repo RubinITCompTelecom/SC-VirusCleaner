@@ -151,9 +151,8 @@ try {
     Check (((@($cat.Steps | Where-Object { $_.PSObject.Properties['Destructive'] -and $_.Destructive } | ForEach-Object { $_.Id }) | Sort-Object) -join ',') -eq '5,7,8a') 'the catalog marks exactly steps 5, 7 and 8a as Destructive'
     Check ($guiCode -match "Stop-GuiChild \`$script:Child -KeepDescendants" -and $coreSrc -match 'KeepDescendants') 'closing the window during a scan ends only the step, never the scanner window'
     Check ($guiCode -match '\$script:TestHooksAllowed = \(-not \$isAdmin\)') 'canned answers (and the render/hold hooks) are honoured only in a window that is NOT elevated - no unattended removal is possible'
-    Check ($guiCode -match "-Id 'RemoveConfirm' -Title 'Confirm removal' ``" -and $guiCode -notmatch "-Id 'RemoveConfirm'[^\r\n]*-TypeWord" -and $guiCode -match "Text = 'Remove'; Value = 'ok'; Danger = \`$true") 'the ScreenConnect removal confirmation is one click on a red Remove button (owner, 2026-12-08)'
-    Check ($guiCode -match "-Id 'PersistRemove'[^\r\n]*-TypeWord 'REMOVE'") 'persistence cleanup still requires the typed word REMOVE'
-    Check ($guiCode -match "NeedsWord = \`$true") 'the approving button is gated on the typed word'
+    Check ($guiCode -match "-Id 'RemoveConfirm' -Title \`$title ``" -and $guiCode -notmatch "-Id 'RemoveConfirm'[^\r\n]*-TypeWord" -and $guiCode -match "Text = 'Remove'; Value = 'ok'; Danger = \`$true") 'the ScreenConnect removal confirmation is one click on a red Remove button (owner, 2026-12-08)'
+    Check ($guiCode -notmatch 'TypeWord|NeedsWord') 'removal dialogs do not require typing'
     Check ($guiCode -match 'SCC_GUI_TEST' -and $guiCode -match '\$script:TestMode = \(\$null -ne \$script:TestAnswers\) -and \$script:TestHooksAllowed') 'canned answers exist only in test mode (-ResultPath with SCC_GUI_TEST=1, not elevated)'
     Check ($guiCode -match "AutoStart -and \`$ResultPath -and \(\`$startMode -eq 'Detect' -or \`$script:TestMode\)") 'an unattended start of any mode but Detect needs the test answers'
     Check ($xaml -notmatch '[^\x00-\x7F]') 'MainWindow.xaml is pure ASCII'
@@ -161,13 +160,13 @@ try {
     Check (-not ($bomBytes.Length -ge 3 -and $bomBytes[0] -eq 0xEF -and $bomBytes[1] -eq 0xBB -and $bomBytes[2] -eq 0xBF)) 'no byte order mark in Start-CleanupGui.ps1'
     Check ($guiPs -match 'GetApartmentState' -and $guiPs -match '-STA') 'the window insists on an STA thread'
 
-    Write-Host 'Design tokens and the typed-word gate (built for real, not shown)' -ForegroundColor Cyan
+    Write-Host 'Design tokens and removal buttons (built for real, not shown)' -ForegroundColor Cyan
     Check ($guiCode -notmatch "#[0-9A-Fa-f]{6}\b" -and $guiCode -notmatch 'BrushConverter') 'the window script names no colour: every colour is a design token from MainWindow.xaml'
     Check ($xaml -match 'x:Key="Theme.Dark"') 'MainWindow.xaml defines the dark palette next to the light one'
     foreach ($t in 'Light', 'Dark') {
         $st = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -STA -ExecutionPolicy Bypass -File $guiPath -SelfTest -AllowNotElevated -Theme $t 2>&1
         $txt = ($st | Out-String)
-        Check ($LASTEXITCODE -eq 0 -and $txt -match 'SELFTEST_OK') ($t + ' theme self-test: REMOVE stays disabled until typed exactly, both palettes match, every token exists' + $(if ($txt -match 'SELFTEST_FAIL') { ' -- ' + (($st | Where-Object { "$_" -match 'SELFTEST_FAIL' }) -join '; ') } else { '' }))
+        Check ($LASTEXITCODE -eq 0 -and $txt -match 'SELFTEST_OK') ($t + ' theme self-test: Remove is enabled and styled as dangerous, both palettes match, every token exists' + $(if ($txt -match 'SELFTEST_FAIL') { ' -- ' + (($st | Where-Object { "$_" -match 'SELFTEST_FAIL' }) -join '; ') } else { '' }))
     }
 
     Write-Host 'Window loads and every named control exists' -ForegroundColor Cyan
@@ -211,11 +210,11 @@ try {
         Check ($s.TextMode -eq $(if ([double]$s.DpiScale -gt 1.01) { 'Ideal' } else { 'Display' })) ('text mode matches the scale (' + $s.DpiScale + ' -> ' + $s.TextMode + ')')
     }
 
-    # ---------------------------------------------------------------- Offline: keep one, type REMOVE
-    Write-Host 'Offline half: keep one instance, confirm removal by typing REMOVE' -ForegroundColor Cyan
+    # ---------------------------------------------------------------- Offline: keep one, click Remove
+    Write-Host 'Offline half: keep one instance, confirm removal by clicking Remove' -ForegroundColor Cyan
     $r = Invoke-Window 'off-keep' 'Offline' @{
         KeepSelection = @{ Keep = @('bbbb2222bbbb2222') }
-        RemoveConfirm = @{ Value = 'ok'; Text = 'REMOVE' }
+        RemoveConfirm = @{ Value = 'ok' }
         OpenReview = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } }
     if (-not $r.State) { Check $false 'the window wrote its result file (this needs a machine with an interactive desktop)' }
     else {
@@ -228,7 +227,7 @@ try {
         Check ($plan -and (Ids $plan.KeptScreenConnectInstances) -eq 'bbbb2222bbbb2222') 'the plan records the kept instance (-KeepIdentifier reached the script)'
         Check (Test-Path -LiteralPath (Join-Path $s.RunRoot 'kept-instances.json')) 'kept-instances.json was written for the report'
         $rmCall = @($r.Calls | Where-Object { $_ -like 'remove-screenconnect.ps1|*' })[0]
-        Check ($rmCall -like '*-PlanJson*plan.json*-Execute*') 'the remover was called with the plan and -Execute, after the typed confirmation'
+        Check ($rmCall -like '*-PlanJson*plan.json*-Execute*') 'the remover was called with the plan and -Execute, after confirmation'
         Check ($s.Steps.'5' -eq 'done' -and $s.Steps.'6d' -eq 'done' -and $s.Steps.'8c' -eq 'done') 'steps 5, 6d and 8c show done'
         Check ($s.Steps.'6e' -match '^skipped' -and $s.Steps.'8a' -match '^skipped') 'review windows and power repair, declined, show skipped'
         Check ((@($r.Names | Where-Object { $_ -in 'Get-ToolPack.ps1', 'Get-AVTools.ps1', 'Invoke-GUIScanner.ps1', 'Invoke-AVUninstaller.ps1' })).Count -eq 0) 'the offline half touches no download, scanner or AV uninstall'
@@ -301,13 +300,13 @@ try {
     $r = Invoke-Window 'online-noprior-full' 'Online' @{
         NoPriorRun = @{ Value = 'full' }
         KeepSelection = @{ Keep = @() }
-        RemoveConfirm = @{ Value = 'ok'; Text = 'REMOVE' }
+        RemoveConfirm = @{ Value = 'ok' }
         Scanners = @{ Value = 'go'; Checks = @{ ScanKvrt = $true; ScanEset = $true; ScanMalwarebytes = $true } }
         OpenReview = @{ Value = 'n' }; AvUninstall = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } } -Stubs @{ 'Submit-ConnectWiseReport.ps1' = $shareStub }
     if ($r.State) {
         $names = @($r.Names)
         Check ($r.State.Mode -eq 'Full') 'the Online half switched to the one-go run (cleanup, then scanners)'
-        Check ($names -contains 'remove-screenconnect.ps1') 'the cleanup ran: the remover was called after the typed REMOVE'
+        Check ($names -contains 'remove-screenconnect.ps1') 'the cleanup ran: the remover was called after clicking Remove'
         $iRm = [array]::IndexOf($names, 'remove-screenconnect.ps1'); $iScan = [array]::IndexOf($names, 'Invoke-GUIScanner.ps1')
         Check ($iRm -ge 0 -and $iScan -gt $iRm) ('removal runs BEFORE the scanners: ' + ($names -join ', '))
         Check ((@($names | Where-Object { $_ -eq 'Invoke-GUIScanner.ps1' }).Count -eq 3) -and ($names -contains 'Get-AVTools.ps1') -and ($names -contains 'preflight.ps1')) 'it staged the tools, ran preflight and all three scanners'
@@ -323,7 +322,7 @@ try {
         NoPriorRun = @{ Value = 'full' }
         ShareReport = $false
         KeepSelection = @{ Keep = @() }
-        RemoveConfirm = @{ Value = 'ok'; Text = 'REMOVE' }
+        RemoveConfirm = @{ Value = 'ok' }
         Scanners = @{ Value = 'go'; Checks = @{ ScanKvrt = $true; ScanEset = $true; ScanMalwarebytes = $true } }
         OpenReview = @{ Value = 'n' }; AvUninstall = @{ Value = 'n' }; PowerRepair = @{ Value = 'go' }; LowDisk = @{ Value = 'y' } } $st.Harness -Stubs @{ 'Submit-ConnectWiseReport.ps1' = $shareStub }
     if ($r.State) {
@@ -359,7 +358,7 @@ try {
     Write-Host 'Offline half with every optional step switched on' -ForegroundColor Cyan
     $r = Invoke-Window 'offline-all' 'Offline' @{
         KeepSelection = @{ Keep = @() }
-        RemoveConfirm = @{ Value = 'ok'; Text = 'REMOVE' }
+        RemoveConfirm = @{ Value = 'ok' }
         Scanners = @{ Value = 'go'; Checks = @{ ScanKvrt = $true; ScanEset = $false; ScanMalwarebytes = $false } }
         OpenReview = @{ Value = 'y' }
         PowerRepair = @{ Value = 'go'; Checks = @{ PowerRepair = $true; ResetGpo = $true } }; LowDisk = @{ Value = 'y' } } -RepairWritesResult

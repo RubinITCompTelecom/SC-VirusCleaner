@@ -40,6 +40,7 @@ Get-MalwarebytesDownloadDiagnostics.ps1 <- read-only Malwarebytes filter/proxy f
 Invoke-PersistenceScan.ps1     <- mandatory post-AV inventory and explicit cleanup review
 Persistence.Inventory.psm1     <- local persistence evidence collection
 Persistence.Removal.psm1       <- selected-target backup, cleanup and verification
+QuarantineZip.psm1             <- packs quarantine\ into quarantine.zip; loose copies removed only after every entry matches its SHA-256
 Invoke-AVUninstaller.ps1        <- opens installed-AV uninstallers, attended (Stage 6)
 tools\Get-ToolPack.ps1          <- downloader ONLY; do NOT copy tools\* exes
 tools\Get-AVTools.ps1           <- KVRT/ESET stager (Malwarebytes via winget since v1.7.3)
@@ -54,6 +55,7 @@ tests\Test-KeepSelection.ps1     <- tests the keep/remove choice (real review sc
 tools\Write-PhaseMarker.ps1     <- offline half records that it finished (phase-offline.json)
 tools\Find-OfflineRun.ps1       <- online half finds that run (only if its folder is still locked)
 tools\RunRootSecurity.psm1      <- creates the locked offline run folder and checks it
+tools\ReportCopies.psm1         <- names the Desktop copy of a report and keeps a backup of every report in C:\RIT-SCC\Reports
 OFFLINE-ONLINE-SPLIT.md         <- how the two halves work and what is unverified
 docs\                           <- optional but recommended (work log + roadmap)
 DEPLOY.md                       <- this file
@@ -131,8 +133,10 @@ runs do not start either helper.
    HTML/tech report, raw\ evidence, before/after diff. A copy of the
    detection console transcript (detect-remote-access.log) is placed in the
    run folder as well, and a copy of report.html is placed on the current
-   user's Desktop - both are copies; the originals are preserved. Failed
-   copies are reported visibly, never silently.
+   user's Desktop and in C:\RIT-SCC\Reports, named
+   "SC-VirusCleaner report - <PC> - <date> <time>.html" (when the run
+   started), so a later run never overwrites it. These are copies; the
+   originals are preserved. Failed copies are reported visibly, never silently.
 ```
 
 Standalone detection (no admin needed for partial results):
@@ -155,7 +159,8 @@ The local run folder keeps:
 
 - `connectwise-report.zip` - a deterministic local archive (report JSON +
   technician TXT + package manifest) that stays on disk as evidence.
-- `report.html` - the generated HTML report, opened and copied to the Desktop.
+- `report.html` - the generated HTML report, opened and copied to the Desktop
+  and to `C:\RIT-SCC\Reports` under a readable name (see README, "What you get").
 
 The package contains `connectwise-report.json` with the incident type,
 tool/run metadata, the operator-recorded incident context (authorization +

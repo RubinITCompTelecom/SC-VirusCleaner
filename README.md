@@ -97,7 +97,7 @@ your desktop.
 
 - Change your passwords, starting with email and banking. The scammer may have seen them. The report ends with a
   list of what to reset.
-- When the computer is back on the internet, click **Continue online**, then **Continue Offline run**. This runs
+- When the computer is back on the internet, click **Continue online**, then **Continue scan**. This runs
   antivirus scans for anything else the scammer left.
 - Ask your IT person about Remote Access Tool Blocker, so the scammer can't talk you into installing another program
   like this. The **Get the blocker** button in the window links to it.
@@ -182,7 +182,7 @@ Double-click `START-HERE-GUI.bat`, approve the administrator prompt, pick what t
 | Choice | Internet | What it does |
 |---|---|---|
 | **Offline** | not needed | Preflight, before snapshot, detection, removal of the ScreenConnect you choose, optional staged KVRT scan, persistence review, optional power-options repair, after snapshot + diff, local report. Missing KVRT is skipped. ESET and Malwarebytes run in Online mode. Downloads and uploads nothing. |
-| **Online** | needed | Downloads and runs KVRT, ESET Online Scanner and Malwarebytes, checks startup items again after the scans, optional AV uninstall, shares the report if the box is ticked. Continues this PC's last Offline run if there is one; otherwise offers cleanup first or scanners only. |
+| **Online** | needed | Downloads and runs KVRT, ESET Online Scanner and Malwarebytes, checks startup items again after the scans, optional AV uninstall, shares the report if the box is ticked. Continues this PC's last Offline run (the default next step after the first Offline scan); otherwise offers cleanup first or scanners only. |
 | **Detect only** | not needed | Preflight, snapshot, detection and the report. Changes nothing. Use it to look before you decide. |
 | **Stage tools** | needed | Run this first on a separate, clean PC. Downloads the Sysinternals pack, KVRT and ESET into `files\tools\` so you can copy the folder to a USB stick. Changes nothing on that PC. |
 
@@ -265,14 +265,17 @@ same shape, replaces it without a new release.
 3. Run **Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
    example the customer's own support agent). The confirmation lists them, with any ScreenConnect
    installer files from user folders as tick boxes (all ticked; untick a file to leave it in place).
-   Click the red **Remove** button to confirm. If KVRT was staged in step 2, Offline offers to run it next
+   Click the red **Remove** button to confirm. If you keep every instance, choose **Skip removal** or, when
+   installer files remain, **Review installer files** (you can quarantine selected files or skip
+   quarantine and keep them all). If KVRT was staged in step 2, Offline offers to run it next
    (missing KVRT is skipped; ESET and Malwarebytes wait for Online).
 
    ![Removal confirmation: REMOVE and KEEP per instance, installer files as tick boxes, one-click Remove](docs/images/gui-confirm-remove.png)
 
 4. When asked to open the review windows, choose **Open the review windows** and go through them (see below).
-5. Read the report. It opens by itself and a copy is left on the Desktop.
-6. **Reconnect** and press **Continue online** (next to **Start over**), or run **Online** from the start screen. Say yes to continuing the offline run; run the scanners you want.
+5. Read the report. It opens by itself and a copy is left on the Desktop, named after the PC and the
+   date and time of the run.
+6. **Reconnect** and press **Continue online** (next to **Start over**), or run **Online** from the start screen. Click **Continue scan** (the default next step after the first Offline scan) and run the scanners you want.
    If *Share the sanitized report* is ticked (it is by default), the report is shared at the end and the
    link appears in the window and in the report. Untick it and nothing is uploaded.
 
@@ -300,8 +303,8 @@ where to find it, and whether it is review-only. Opening the windows changes not
 Look for anything installed or created around the time of the incident, anything that
 runs from a user's `AppData` or `Temp` folder, another remote-access tool (AnyDesk, TeamViewer,
 RustDesk...), or a name you do not recognise. Compare with the flagged list. Startup items the tool can
-remove are removed only when you select them and type `REMOVE`; services and the rest you deal with
-by hand.
+remove are removed only when you select them and click **Remove** in the GUI or type `REMOVE` in the console.
+Handle services and other items manually.
 
 ### What you get
 
@@ -310,11 +313,21 @@ the user can tamper with it between the two halves):
 
 | File / folder | What it is |
 |---|---|
-| `report.html` | The investigation report (also copied to the Desktop). Instances, relay hosts, install dates, startup items found, before/after diff, scanner results, a credential-reset checklist. |
+| `report.html` | The investigation report (copies on the Desktop and in `C:\RIT-SCC\Reports`, see below). Instances, relay hosts, install dates, startup items found, before/after diff, scanner results, a credential-reset checklist. |
 | `report-after-scans.html` | Online half: the report rebuilt after the scanners. This is the one that is shared. |
 | `connectwise-report.zip` | Sanitized package (report JSON, technician summary, manifest) for the ConnectWise Trust Center. **Never sent automatically.** |
-| `quarantine\...`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. ScreenConnect installer files found in users' Downloads, Desktop, Documents and Temp folders go to `quarantine\installer-files\`. |
+| `quarantine\quarantine.zip`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. ScreenConnect installer files found in users' Downloads, Desktop, Documents and Temp folders go to `quarantine\installer-files\`. At the end of the removal the quarantine is packed into `quarantine\quarantine.zip`: the zip is opened again and every entry checked against the SHA-256 of its file before the loose copy is removed, so nothing runnable is left loose. If the zip cannot be made, the files stay loose. When a move waits for a reboot, the reboot-resume run makes the zip. Startup files removed by the persistence review are zipped the same way in `persistence\quarantine\quarantine.zip`. |
 | `detect\`, snapshots, `logs\` | Raw evidence, before/after snapshots and every step's log. |
+
+**Finding a report after several runs.** Each finished report is also copied, under a name you can
+read, to the Desktop and to `C:\RIT-SCC\Reports`:
+
+`SC-VirusCleaner report - FRONTDESK-PC - 2026-12-14 15.30.07.html`
+
+The date and time are when that run started; a report from the Online half ends in ` - after scans`.
+A later run gets its own file and never replaces an earlier one. `C:\RIT-SCC\Reports` keeps every
+report of every run on this PC and is never cleaned, so it is the place to look when the Desktop copy
+is gone.
 
 Preflight also tries to create a System Restore point and export key registry hives before anything is
 changed (see `preflight.ps1` and `SystemRestore.psm1`). Windows can decline a new restore point if one was made

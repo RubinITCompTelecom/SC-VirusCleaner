@@ -864,6 +864,7 @@ function Test-ScreenConnectInstance {
     # Gate D: execute mode requires an existing ScreenConnect executable. Its
     # signature is recorded as a note and never blocks removal (see
     # Get-ScreenConnectSignatureVerdict).
+    $sigVerified = $false
     if ($Execute) {
         $signedExe = $null
         foreach ($p in $pathStrings) {
@@ -879,13 +880,15 @@ function Test-ScreenConnectInstance {
             $verdict = Get-ScreenConnectSignatureVerdict -Path $signedExe
             if (-not $verdict.Accepted) { [void]$reasons.Add([string]$verdict.Reason) }
             elseif ($verdict.Note) { [void]$notes.Add([string]$verdict.Note) }
+            else { $sigVerified = $true }
         }
     }
 
     return [PSCustomObject]@{
-        Verified = ($reasons.Count -eq 0)
-        Reasons  = @($reasons.ToArray())
-        Notes    = @($notes.ToArray())
+        Verified          = ($reasons.Count -eq 0)
+        SignatureVerified = $sigVerified
+        Reasons           = @($reasons.ToArray())
+        Notes             = @($notes.ToArray())
     }
 }
 
@@ -1171,7 +1174,7 @@ if ($Resume) {
     }
     if (Test-Path -LiteralPath $resumeMarkerPath) {
         try {
-            $marker = Get-Content -LiteralPath $resumeMarkerPath -Raw | ConvertFrom-Json
+            $marker = Get-Content -LiteralPath $resumeMarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $markerScriptHash = [string](Get-EntryPropertySafe -Instance $marker -PropertyName 'ScriptHash')
             $markerPlanHash = [string](Get-EntryPropertySafe -Instance $marker -PropertyName 'PlanHash')
             if (-not $markerScriptHash -or -not $markerPlanHash -or
@@ -1274,9 +1277,24 @@ function Stop-ServiceSafe {
         if ($svc.Status -ne 'Stopped') {
             if ($Execute) {
                 Write-Log "  Stopping service: $ServiceName"
-                Stop-Service -Name $ServiceName -Force -ErrorAction Stop
-                $svc.WaitForStatus('Stopped', '00:00:30')
-                Add-ManifestEntry -InstanceId $InstanceId -Action 'StopService' -Target $ServiceName -Result 'Success' -Details 'Service stopped'
+                try {
+                    if ($svc.CanStop) { $svc.Stop() }
+                    $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+                    Add-ManifestEntry -InstanceId $InstanceId -Action 'StopService' -Target $ServiceName -Result 'Success' -Details 'Service stopped'
+                } catch {
+                    # Bounded fallback: if the service refuses to stop within 30s,
+                    # terminate its hosting PID so cleanup cannot hang indefinitely.
+                    $wmiSvc = Get-CimInstance -ClassName Win32_Service -Filter ("Name='" + $ServiceName.Replace("'", "''") + "'") -ErrorAction SilentlyContinue
+                    $svcPid = if ($wmiSvc -and $wmiSvc.ProcessId -gt 0) { [int]$wmiSvc.ProcessId } else { 0 }
+                    if ($svcPid -gt 0) {
+                        Write-Log "  Service $ServiceName did not stop in 30s; killing hosting PID $svcPid" 'Warn'
+                        Stop-Process -Id $svcPid -Force -ErrorAction Stop
+                        Start-Sleep -Milliseconds 500
+                        Add-ManifestEntry -InstanceId $InstanceId -Action 'StopService' -Target $ServiceName -Result 'Success' -Details "Service stop timed out after 30s; terminated hosting PID $svcPid"
+                    } else {
+                        throw
+                    }
+                }
             } else {
                 Write-Log "  [DRY-RUN] Would stop service: $ServiceName"
                 Add-ManifestEntry -InstanceId $InstanceId -Action 'StopService' -Target $ServiceName -Result 'DryRun' -Details 'Would stop service'
@@ -1395,6 +1413,12 @@ function Delete-ServiceRegistration {
             $exitCode = $LASTEXITCODE
             if ($exitCode -eq 0) {
                 Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteService' -Target $ServiceName -Result 'Success' -Details 'Service deleted' -ExitCode $exitCode
+            } elseif ($exitCode -eq 1072) {
+                Write-Log "    Service already marked for deletion (1072); will finish on reboot" 'Warn'
+                Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteService' -Target $ServiceName -Result 'Success' -Details 'Service already marked for deletion (exit 1072; pending reboot)' -ExitCode $exitCode
+            } elseif ($exitCode -eq 1060) {
+                Write-Log "    Service does not exist (1060); already deleted"
+                Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteService' -Target $ServiceName -Result 'Skipped' -Details 'Service does not exist (exit 1060)' -ExitCode $exitCode
             } else {
                 $msg = "sc.exe delete exited with code ${exitCode}"
                 Write-Log "    $msg" 'Error'
@@ -1828,7 +1852,7 @@ function Set-RunOnceResume {
         # the interactive user's token or a UAC prompt at logon.
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $taskArgs -ErrorAction Stop
         $trigger = New-ScheduledTaskTrigger -AtLogOn -ErrorAction Stop
-        $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest -ErrorAction Stop
+        $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest -ErrorAction Stop
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force -ErrorAction Stop | Out-Null
         Write-Log "  Highest-privilege scheduled resume task registered: $taskName"
         return $true
@@ -2004,24 +2028,35 @@ function Clean-Persistence {
 
     # 3. WMI Event Subscriptions (FilterToConsumerBinding)
     try {
-        $bindings = Get-CimInstance -Namespace 'root\subscription' -ClassName '__FilterToConsumerBinding' -ErrorAction Stop
+        $bindings = @(Get-CimInstance -Namespace 'root\subscription' -ClassName '__FilterToConsumerBinding' -ErrorAction Stop)
+        $allFilters = @{}
+        foreach ($f in @(Get-CimInstance -Namespace 'root\subscription' -ClassName '__EventFilter' -ErrorAction SilentlyContinue)) {
+            if ($f.Name) { $allFilters[[string]$f.Name] = $f }
+        }
+        $allConsumers = @{}
+        foreach ($c in @(Get-CimInstance -Namespace 'root\subscription' -ClassName 'CommandLineEventConsumer' -ErrorAction SilentlyContinue)) {
+            if ($c.Name) { $allConsumers[[string]$c.Name] = $c }
+        }
         foreach ($b in $bindings) {
             try {
-                $filter = Get-CimInstance -Namespace 'root\subscription' -ClassName '__EventFilter' -Filter "Name='$($b.Filter)'" -ErrorAction SilentlyContinue
-                $consumer = Get-CimInstance -Namespace 'root\subscription' -ClassName 'CommandLineEventConsumer' -Filter "Name='$($b.Consumer)'" -ErrorAction SilentlyContinue
+                $filterName = if ($b.Filter -and $b.Filter.Name) { [string]$b.Filter.Name } else { '' }
+                $consumerName = if ($b.Consumer -and $b.Consumer.Name) { [string]$b.Consumer.Name } else { '' }
+                $filter = if ($filterName -and $allFilters.ContainsKey($filterName)) { $allFilters[$filterName] } else { $null }
+                $consumer = if ($consumerName -and $allConsumers.ContainsKey($consumerName)) { $allConsumers[$consumerName] } else { $null }
                 $consumerTemplate = if ($consumer -and $consumer.CommandLineTemplate) { Expand-Env ([string]$consumer.CommandLineTemplate) } else { $null }
                 if ($consumerTemplate -and (Test-LiteralPathReference -Text ([string]$consumerTemplate) -Path $InstallDir)) {
-                    Write-Log "  Found WMI subscription referencing install dir: $($filter.Name) -> $($consumer.Name)"
+                    $subTarget = "$filterName -> $consumerName"
+                    Write-Log "  Found WMI subscription referencing install dir: $subTarget"
                     if ($Execute) {
                         Remove-CimInstance -CimInstance $b -ErrorAction Stop
-                        Remove-CimInstance -CimInstance $filter -ErrorAction Stop
-                        Remove-CimInstance -CimInstance $consumer -ErrorAction Stop
+                        if ($filter) { Remove-CimInstance -CimInstance $filter -ErrorAction Stop }
+                        if ($consumer) { Remove-CimInstance -CimInstance $consumer -ErrorAction Stop }
                         Write-Log "    Deleted WMI subscription"
-                        Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteWmiSubscription' -Target "$($filter.Name) -> $($consumer.Name)" -Result 'Success' -Details "Referenced $InstallDir"
+                        Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteWmiSubscription' -Target $subTarget -Result 'Success' -Details "Referenced $InstallDir"
                         $cleaned++
                     } else {
                         Write-Log "    [DRY-RUN] Would delete WMI subscription"
-                        Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteWmiSubscription' -Target "$($filter.Name) -> $($consumer.Name)" -Result 'DryRun' -Details "Referenced $InstallDir"
+                        Add-ManifestEntry -InstanceId $InstanceId -Action 'DeleteWmiSubscription' -Target $subTarget -Result 'DryRun' -Details "Referenced $InstallDir"
                         $cleaned++
                     }
                 }
@@ -2049,6 +2084,19 @@ function Clean-Persistence {
 # (tests\test_installer_file_quarantine.ps1 checks it). Detection lists the
 # installer files, the plan carries them, and removal re-checks each one with
 # this same code before it is moved to quarantine.
+function Test-ScLocalFileAvailable {
+    # Returns $true when the file is locally materialized and not a reparse
+    # point or cloud-only placeholder (OneDrive Offline 0x1000, RecallOnOpen
+    # 0x40000, RecallOnDataAccess 0x400000). Uses integer bitmasks for .NET
+    # Framework 4.x / PS 5.1 compatibility.
+    param([Parameter(Mandatory = $true)][AllowNull()]$Item)
+    if ($null -eq $Item) { return $false }
+    $attrInt = [int]$Item.Attributes
+    if (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    if (($attrInt -band 0x441000) -ne 0) { return $false }
+    return $true
+}
+
 function Get-ScInstallerScanRoots {
     <#
         The standard folders of every user profile on this PC, plus Public,
@@ -2162,17 +2210,34 @@ function Test-ScInstallerFile {
               data says ScreenConnect. That catches a renamed copy
               (invoice.exe) and leaves other ConnectWise products (Automate,
               RMM agents) alone.
+        Files with weaker indicators (renamed with ScreenConnect metadata but
+        no ConnectWise signature, UpdateConnect.ClientSetup alias alone, or
+        cloud-only placeholders matching the name) return IsInstaller = $false
+        and ReviewOnly = $true so removal never widens automatically.
     #>
-    param([Parameter(Mandatory = $true)][string]$Path)
-    $result = [ordered]@{ IsInstaller = $false; MatchedBy = ''; SignatureStatus = ''; SignerSubject = ''; ProductName = '' }
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$CloudOnly
+    )
+    $result = [ordered]@{ IsInstaller = $false; ReviewOnly = $false; ReviewReason = ''; MatchedBy = ''; SignatureStatus = ''; SignerSubject = ''; ProductName = '' }
     $leaf = [System.IO.Path]::GetFileName($Path)
     if ($leaf -notmatch '(?i)\.(exe|msi)$') { return [PSCustomObject]$result }
     $nameSaysSc = ($leaf -match '(?i)screen\s*connect|connectwise[ ._-]*control')
+    $aliasSaysSc = ($leaf -match '(?i)updateconnect[ ._-]*clientsetup')
+    if ($CloudOnly) {
+        if ($nameSaysSc -or $aliasSaysSc) {
+            $result.ReviewOnly = $true
+            $result.ReviewReason = 'cloud-only placeholder file (not downloaded locally)'
+            $result.MatchedBy = if ($nameSaysSc) { 'file name (cloud-only placeholder)' } else { 'installer alias (cloud-only placeholder)' }
+        }
+        return [PSCustomObject]$result
+    }
     $result.ProductName = [string](Get-ScInstallerProductName -Path $Path)
+    $metaSaysSc = ($result.ProductName -match '(?i)ScreenConnect')
     # Reading a signature hashes the whole file and is slow (a Downloads
     # folder full of installers took minutes), so it is read only for a file
-    # whose name or product data already says ScreenConnect.
-    if (-not $nameSaysSc -and $result.ProductName -notmatch '(?i)ScreenConnect') { return [PSCustomObject]$result }
+    # whose name, alias, or product data already says ScreenConnect.
+    if (-not $nameSaysSc -and -not $aliasSaysSc -and -not $metaSaysSc) { return [PSCustomObject]$result }
     try {
         $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
         $result.SignatureStatus = [string]$sig.Status
@@ -2183,9 +2248,17 @@ function Test-ScInstallerFile {
     if ($nameSaysSc) {
         $result.IsInstaller = $true
         $result.MatchedBy = 'file name'
-    } elseif (($result.SignerSubject -match '(?i)ConnectWise|ScreenConnect') -and ($result.ProductName -match '(?i)ScreenConnect')) {
+    } elseif (($result.SignerSubject -match '(?i)ConnectWise|ScreenConnect') -and $metaSaysSc) {
         $result.IsInstaller = $true
         $result.MatchedBy = 'ConnectWise signature and ScreenConnect product name (renamed file)'
+    } elseif ($metaSaysSc) {
+        $result.ReviewOnly = $true
+        $result.ReviewReason = 'ScreenConnect product metadata without ConnectWise signature (renamed file)'
+        $result.MatchedBy = 'product metadata (unverified signer)'
+    } elseif ($aliasSaysSc) {
+        $result.ReviewOnly = $true
+        $result.ReviewReason = 'known campaign installer alias (UpdateConnect.ClientSetup)'
+        $result.MatchedBy = 'campaign installer alias'
     }
     return [PSCustomObject]$result
 }
@@ -2196,8 +2269,17 @@ function Find-ScInstallerFiles {
         never through a junction or symbolic link) for .exe and .msi files up
         to 200 MB and returns the ones Test-ScInstallerFile identifies, with
         the SHA256 the removal re-checks before it moves anything.
+        When -ReviewFindings is passed, review-only installer hits (cloud-only
+        placeholders, unsigned renamed metadata matches, campaign aliases, or
+        locked files whose SHA256 failed) are appended there instead of
+        entering the eligible installer list.
     #>
-    param([object[]]$Roots, [int]$MaxDepth = 2, [long]$MaxBytes = 200MB)
+    param(
+        [object[]]$Roots,
+        [int]$MaxDepth = 2,
+        [long]$MaxBytes = 200MB,
+        [System.Collections.ArrayList]$ReviewFindings = $null
+    )
     $found = New-Object System.Collections.ArrayList
     $seen = @{}
     foreach ($root in @($Roots)) {
@@ -2209,20 +2291,67 @@ function Find-ScInstallerFiles {
             $children = @()
             try { $children = @(Get-ChildItem -LiteralPath $next.Dir -Force -ErrorAction Stop) } catch { continue }
             foreach ($child in $children) {
-                if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $attrInt = [int]$child.Attributes
+                $isReparse = (($attrInt -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                $isCloudOnly = (($attrInt -band 0x441000) -ne 0)
                 if ($child.PSIsContainer) {
+                    if ($isReparse -or $isCloudOnly) { continue }
                     if ($next.Depth -lt $MaxDepth) { $queue.Enqueue([PSCustomObject]@{ Dir = $child.FullName; Depth = ($next.Depth + 1) }) }
                     continue
                 }
                 if ($child.Name -notmatch '(?i)\.(exe|msi)$') { continue }
-                if ($child.Length -le 0 -or $child.Length -gt $MaxBytes) { continue }
+                if ($isReparse -and -not $isCloudOnly) { continue }
+                if (-not $isCloudOnly -and ($child.Length -le 0 -or $child.Length -gt $MaxBytes)) { continue }
                 $key = $child.FullName.ToLowerInvariant()
                 if ($seen.ContainsKey($key)) { continue }
                 $seen[$key] = $true
-                $match = Test-ScInstallerFile -Path $child.FullName
+                if ($isCloudOnly) {
+                    $match = Test-ScInstallerFile -Path $child.FullName -CloudOnly
+                } else {
+                    if (-not (Test-ScLocalFileAvailable -Item $child)) { continue }
+                    $match = Test-ScInstallerFile -Path $child.FullName
+                }
+                if ($match.ReviewOnly) {
+                    if ($null -ne $ReviewFindings) {
+                        [void]$ReviewFindings.Add([PSCustomObject]@{
+                            Kind               = 'Installer'
+                            Source             = 'UserFolder'
+                            Identity           = $child.Name
+                            Path               = $child.FullName
+                            Owner              = $root.Owner
+                            Folder             = $root.Folder
+                            MatchedBy          = @($match.MatchedBy)
+                            Reason             = $match.ReviewReason
+                            SignatureStatus    = $match.SignatureStatus
+                            SignerSubject      = $match.SignerSubject
+                            ProductName        = $match.ProductName
+                            ModifiedUtc        = $child.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                        })
+                    }
+                    continue
+                }
                 if (-not $match.IsInstaller) { continue }
                 $sha = $null
                 try { $sha = (Get-FileHash -LiteralPath $child.FullName -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+                if (-not $sha) {
+                    if ($null -ne $ReviewFindings) {
+                        [void]$ReviewFindings.Add([PSCustomObject]@{
+                            Kind               = 'Installer'
+                            Source             = 'UserFolder'
+                            Identity           = $child.Name
+                            Path               = $child.FullName
+                            Owner              = $root.Owner
+                            Folder             = $root.Folder
+                            MatchedBy          = @($match.MatchedBy)
+                            Reason             = 'SHA256 could not be computed (file may be locked); excluded from automatic quarantine'
+                            SignatureStatus    = $match.SignatureStatus
+                            SignerSubject      = $match.SignerSubject
+                            ProductName        = $match.ProductName
+                            ModifiedUtc        = $child.LastWriteTimeUtc.ToString('yyyy-MM-dd HH:mm:ss')
+                        })
+                    }
+                    continue
+                }
                 [void]$found.Add([PSCustomObject]@{
                     Path            = $child.FullName
                     Owner           = $root.Owner
@@ -2257,11 +2386,15 @@ function Test-PlannedInstallerFile {
     param($Entry, [object[]]$Roots)
     $path = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Path')
     $expectedSha = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Sha256')
+    $reviewOnly = [bool](Get-EntryPropertySafe -Instance $Entry -PropertyName 'ReviewOnly')
     $fail = { param($why) [PSCustomObject]@{ Ok = $false; Path = $path; Reason = $why; Match = $null } }
+    if ($reviewOnly) { return (& $fail 'entry is review-only and not eligible for automatic quarantine') }
     if (-not $path) { return (& $fail 'plan entry has no Path') }
     if ($path -notmatch '^[A-Za-z]:\\' -or $path -notmatch '(?i)\.(exe|msi)$') { return (& $fail 'not an .exe or .msi path on a local drive') }
     if (-not $expectedSha) { return (& $fail 'plan entry has no SHA256 from the review') }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [PSCustomObject]@{ Ok = $true; Path = $path; Reason = 'AlreadyAbsent'; Match = $null } }
+    $fileItem = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not (Test-ScLocalFileAvailable -Item $fileItem)) { return (& $fail 'file is a cloud-only placeholder or reparse point and will not be hydrated or quarantined automatically') }
     $contained = $false
     foreach ($root in @($Roots)) {
         if ($root -and $root.Path -and (Test-PathContained -Root ([string]$root.Path) -Candidate $path)) { $contained = $true; break }
@@ -2377,7 +2510,13 @@ foreach ($inst in $scInstancesArray) {
             # ConnectWise/ScreenConnect Authenticode signer. Review the full
             # manifest before removal; signature proof does not replace operator
             # approval or the current-run plan binding.
-            Write-Log "  NOTE: identity and Authenticode signer verified; review the instance before removal." 'Warn'
+            if ($Execute -and (Get-EntryPropertySafe -Instance $verification -PropertyName 'SignatureVerified')) {
+                Write-Log "  NOTE: identity and Authenticode signer verified; review the instance before removal." 'Warn'
+            } elseif ($Execute) {
+                Write-Log "  NOTE: identity verified, but Authenticode signer was not verified (see note above); review the instance before removal." 'Warn'
+            } else {
+                Write-Log "  NOTE: identity verified (dry-run; Authenticode signer is checked on execute); review the instance before removal." 'Warn'
+            }
         }
 
         $serviceName = Get-EntryPropertySafe -Instance $inst -PropertyName 'ServiceName'
@@ -2710,6 +2849,52 @@ if ($Execute -and -not $finalMarkerOk) {
 if ($Execute -and $script:ResumeMarkerWriteFailed) {
     $overallSuccess = $false
     Write-Log 'One or more resume-marker writes failed; removal remains incomplete for safe resume.' 'Error'
+}
+
+# -----------------------------------------------------------------------------
+# Pack the quarantine into quarantine.zip (QuarantineZip.psm1)
+#
+# Runs last, after every move and its identity check. The zip is written,
+# re-opened and every entry checked against the SHA-256 of the file it came
+# from; only then are the loose copies removed. The content is kept, in the zip.
+# Skipped while a move is still queued for the reboot: that move needs its
+# quarantine folder, and the reboot-resume run zips everything once verified.
+# -----------------------------------------------------------------------------
+if ($Execute) {
+    Write-Section "Packing the quarantine into a zip"
+    $pendingReboot = @($script:ResumeStatuses | Where-Object { [string](Get-EntryPropertySafe -Instance $_ -PropertyName 'Status') -eq 'RebootPending' })
+    $pendingMoves = @($script:Manifest | Where-Object { $_.Action -eq 'Quarantine' -and $_.Result -eq 'Deferred' })
+    $qzModule = Join-Path $PSScriptRoot 'QuarantineZip.psm1'
+    if ($pendingReboot.Count -gt 0 -or ($pendingMoves.Count -gt 0 -and -not $Resume)) {
+        Write-Log '  A move or cleanup waits for the reboot; the quarantine is zipped by the reboot-resume run.' 'Warn'
+        Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details 'Waiting for the reboot: the reboot-resume run zips the quarantine once every move is verified'
+    } elseif (-not (Test-Path -LiteralPath $qzModule)) {
+        Write-Log "  QuarantineZip.psm1 not found next to this script; the quarantined files stay loose in $quarantineDir" 'Warn'
+        Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details 'QuarantineZip.psm1 missing; files left loose in the quarantine folder'
+    } else {
+        try {
+            Import-Module $qzModule -Force -ErrorAction Stop
+            $qz = Compress-SccQuarantine -QuarantineDir $quarantineDir
+            if ($qz.Status -eq 'Empty') {
+                Write-Log '  Nothing in the quarantine folder to zip.'
+            } elseif ($qz.Status -eq 'Zipped') {
+                try { Protect-QuarantinePathAcl -Path $qz.ZipPath } catch { Write-Log "  Could not lock the zip's permissions: $($_.Exception.Message)" 'Warn' }
+                Write-Log ("  Zipped " + $qz.FileCount + " file(s) into " + $qz.ZipPath + " (SHA256 " + $qz.ZipSha256 + "); " + $qz.RemovedCount + " loose copy(ies) removed after each entry matched its SHA-256.")
+                $qzDetails = "Zipped " + $qz.FileCount + " file(s), " + $qz.Bytes + " bytes. Zip SHA256: " + $qz.ZipSha256 + ". Every entry matched the SHA-256 of its file before the loose copy was removed (" + $qz.RemovedCount + " removed). Entry names are the paths under " + $quarantineDir + "."
+                if (@($qz.LeftLoose).Count -gt 0) {
+                    Write-Log ("  " + $qz.Error) 'Warn'
+                    $qzDetails += ' ' + $qz.Error
+                }
+                Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $qz.ZipPath -Result 'Success' -Details $qzDetails
+            } else {
+                Write-Log "  Could not zip the quarantine; the files stay loose in ${quarantineDir}: $($qz.Error)" 'Warn'
+                Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details ('Zip failed, nothing removed: ' + $qz.Error)
+            }
+        } catch {
+            Write-Log "  Could not zip the quarantine; the files stay loose in ${quarantineDir}: $($_.Exception.Message)" 'Warn'
+            Add-ManifestEntry -InstanceId '' -Action 'QuarantineZip' -Target $quarantineDir -Result 'Skipped' -Details ('Zip failed, nothing removed: ' + $_.Exception.Message)
+        }
+    }
 }
 
 # -----------------------------------------------------------------------------

@@ -86,7 +86,7 @@ folder for this PC, shows it, and asks `Continue that run? [Y/n]`. It then
 adds the scanner results to that same folder and shares **that run's** report,
 so the instance details found by the cleanup (relay host and so on) are what
 get shared. When it finishes it writes `phase-online.json` and refreshes the
-Desktop copy of `report.html` (the share adds the paste link to it).
+Desktop and `C:\RIT-SCC\Reports` copies of that report (the share adds the paste link to it).
 
 If there is no finished offline run (or you answer `n`), the online half does a
 **scanner-only** run: it stages and runs the scanners and shares nothing,
@@ -173,18 +173,16 @@ What select mode does **not** do:
 
 When Online finds a completed Offline run, the window offers:
 
-- **Continue Offline run:** use its evidence and folder, run selected scanners,
-  check persistence again and offer antivirus uninstall. Update the combined
-  report; upload it only if sharing is ticked.
-- **Start separate scans:** use a new folder for selected scanners, persistence
-  and optional antivirus uninstall. The Offline evidence/report stays unchanged;
-  no combined report is created or uploaded.
+- **Continue scan:** the default next step after the first Offline scan. Uses its
+  evidence and folder, runs selected scanners, checks persistence again and offers
+  antivirus uninstall. Updates the combined report; uploads it only if sharing is
+  ticked.
 - **Cancel**, or the window X: start nothing.
 
-Neither scan choice repeats ScreenConnect detection or removal. The scanner
-selection is shown again, so KVRT can be run again after an Offline scan. Online
-may download scanner tools. The earlier-run list is for viewing; use Online to
-continue a completed Offline run.
+ScreenConnect detection and removal are not repeated. The scanner selection is
+shown again, so KVRT can be run again after an Offline scan. Online may download
+scanner tools. The earlier-run list is for viewing; use Online to continue a
+completed Offline run.
 
 ## Direct runner
 

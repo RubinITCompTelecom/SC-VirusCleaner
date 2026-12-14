@@ -37,7 +37,7 @@ for f in sc-cleanup.ps1 preflight.ps1 collect-snapshot.ps1 diff-snapshots.ps1 \
          Invoke-ReviewAndRemove.ps1 Invoke-GUIScanner.ps1 Get-ScannerFindings.ps1 Get-MalwarebytesDownloadDiagnostics.ps1 Invoke-AVUninstaller.ps1 Run-DetectRemoteAccess.bat START-HERE.bat \
          START-HERE-OFFLINE.bat START-HERE-ONLINE.bat START-HERE-GUI.bat OFFLINE-ONLINE-SPLIT.md \
          targets.json New-InvestigationReport.ps1 Submit-ConnectWiseReport.ps1 Write-ScannerSummary.ps1 \
-         Invoke-PersistenceScan.ps1 Invoke-PersistenceInventoryWorker.ps1 Show-PersistenceReview.ps1 Persistence.Inventory.psm1 Persistence.Removal.psm1 \
+         Invoke-PersistenceScan.ps1 Invoke-PersistenceInventoryWorker.ps1 Show-PersistenceReview.ps1 Persistence.Inventory.psm1 Persistence.Removal.psm1 QuarantineZip.psm1 \
          SystemRestore.psm1 \
          Repair-PowerOptions.ps1 PowerOptionsRepair.Core.psm1 PowerOptionsRepair.Windows.psm1 \
          microbin-url.txt DEPLOY.md; do
@@ -62,6 +62,8 @@ cp "$SRC/tools/Find-OfflineRun.ps1" "$D/tools/"
 cp "$SRC/tools/Write-PhaseMarker.ps1" "$D/tools/"
 # Locks the offline run folder; Find-OfflineRun.ps1 trusts only locked folders.
 cp "$SRC/tools/RunRootSecurity.psm1" "$D/tools/"
+# Names the Desktop copy of a report and keeps the backup copy in C:\RIT-SCC\Reports.
+cp "$SRC/tools/ReportCopies.psm1" "$D/tools/"
 
 # Optional tool-pack downloader/stager scripts. Copy when present, warn when not.
 missing_tools=""

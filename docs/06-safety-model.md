@@ -50,6 +50,14 @@ move, the quarantine ACL is applied and verified recursively on the moved payloa
 Deletion is a separate, later, explicitly-invoked operation. Costs nothing, covers the
 one time we are wrong.
 
+At the end of the removal (and of the persistence review) the quarantine folder is packed
+into `quarantine.zip` by `QuarantineZip.psm1`: the zip is written as `.partial`, opened again,
+and every entry is checked against the length and SHA-256 of the file it came from. Only then
+is it renamed, and each loose copy is removed only if it still hashes the same. Content is
+never lost; only the loose runnable copies go. Any failure leaves the files loose. An existing
+zip is never changed (a later pass writes `quarantine-2.zip`). While a move waits for a reboot
+nothing is zipped; the reboot-resume run zips once that move is verified.
+
 > The AV-uninstall leftover sweep (v1.7.5) follows the same rule: after a vendor
 > uninstaller finishes (or fails - observed live with ESET), remaining product
 > shortcuts/folders are MOVED to `<LogDir>\av-uninstall-quarantine`, never deleted,

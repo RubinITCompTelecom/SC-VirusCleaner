@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'gui/Start-CleanupGui.ps1'), [ref]$null, [ref]$null)
-foreach ($name in @('New-DialogWindow', 'Test-ButtonNeedsWord', 'Resolve-Prompt', 'Get-RemovalPlanText', 'Get-InstallerFileChecks', 'Get-RemoveConfirmAnswer')) {
+foreach ($name in @('New-DialogWindow', 'Update-ReviewSummary', 'Resolve-Prompt', 'Get-RemovalPlanText', 'Get-InstallerFileChecks', 'Get-RemoveConfirmAnswer')) {
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $fn) { throw ('function not found in Start-CleanupGui.ps1: ' + $name) }
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -38,10 +38,10 @@ function New-View([int]$Instances, [int]$Files) {
 # the canned answer (ticks applied to the real tick boxes).
 $script:Answer = $null; $script:Untick = @(); $script:Dialog = $null
 function Show-Dialog {
-    param($Id, $Title, $Message, $Detail = '', $Buttons, $Checks = @(), [switch]$TextInput, $TypeWord = '', $ChecksLabel = '')
+    param($Id, $Title, $Message, $Detail = '', $Buttons, $Checks = @(), [switch]$TextInput, $ChecksLabel = '')
     $script:Styles = @{}
-    $dw = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TypeWord $TypeWord -ChecksLabel $ChecksLabel
-    $script:Dialog = [pscustomobject]@{ Window = $dw; Message = $Message; Detail = $Detail; Label = $ChecksLabel; Word = $TypeWord; Styles = $script:Styles.Clone()
+    $dw = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -ChecksLabel $ChecksLabel
+    $script:Dialog = [pscustomobject]@{ Window = $dw; Message = $Message; Detail = $Detail; Label = $ChecksLabel; Styles = $script:Styles.Clone()
         Count = $dw.Tag.Checks.Count; AllTicked = (@($dw.Tag.Checks.Values | Where-Object { -not $_.IsChecked }).Count -eq 0)
         Texts = @($Checks | ForEach-Object { $_.Text }) }
     foreach ($k in $script:Untick) { $dw.Tag.Checks[$k].IsChecked = $false }
@@ -49,9 +49,21 @@ function Show-Dialog {
     foreach ($k in $dw.Tag.Checks.Keys) { $values[$k] = [bool]$dw.Tag.Checks[$k].IsChecked }
     $dw.Close()
     if ($null -eq $script:Answer) { return $null }
-    return [pscustomobject]@{ Value = $script:Answer; Checks = $values; Text = 'REMOVE' }
+    return [pscustomobject]@{ Value = $script:Answer; Checks = $values }
 }
 $pending = [pscustomobject]@{ Kind = 'Known'; Row = [pscustomobject]@{ Id = 'RemoveConfirm'; Accept = 'y'; Refuse = 'n' } }
+
+$ui = @{ ReviewSummary = New-Object Windows.Controls.TextBlock; BtnReviewContinue = New-Object Windows.Controls.Button }
+$script:KeepRows = @(@{ Keep = @{ IsChecked = $true } })
+$script:ReviewHasInstallers = $false
+Update-ReviewSummary
+Check ($ui.BtnReviewContinue.Content -eq 'Skip removal') 'keeping everything skips removal'
+$script:ReviewHasInstallers = $true
+Update-ReviewSummary
+Check ($ui.BtnReviewContinue.Content -eq 'Review installer files') 'keeping all instances still allows installer review'
+$script:KeepRows[0].Keep.IsChecked = $false
+Update-ReviewSummary
+Check ($ui.BtnReviewContinue.Content -eq 'Review removal') 'removing an instance requires review'
 
 Write-Host 'Installer files only (the case in the field screenshot)' -ForegroundColor Cyan
 $script:View = New-View 0 4
@@ -60,11 +72,11 @@ Resolve-Prompt $pending
 Check ($script:Dialog.Count -eq 4 -and $script:Dialog.AllTicked) 'one tick box per installer file, all ticked by default'
 Check ($script:Dialog.Texts[0] -eq 'C:\Users\Admin\Downloads\ScreenConnect.Client.exe' -and $script:Dialog.Texts[3] -like '*ClientSetup.msi') 'each tick box shows the file''s full path'
 Check ($script:Dialog.Label -match 'ticked = quarantine') 'the tick boxes are labelled'
-Check ([string]::IsNullOrEmpty($script:Dialog.Word) -and $null -eq $script:Dialog.Window.Tag.Text -and $script:Dialog.Message -match 'Click Remove to confirm' -and $script:Dialog.Message -notmatch 'Type REMOVE') 'nothing to type: the message says click Remove and there is no text box'
+Check ($null -eq $script:Dialog.Window.Tag.Text -and $script:Dialog.Message -match 'Click Quarantine selected files to confirm' -and $script:Dialog.Message -notmatch 'Type REMOVE') 'nothing to type: the message says click Quarantine selected files and there is no text box'
 Check ([string]::IsNullOrEmpty($script:Dialog.Detail) -and $script:Dialog.Message -notmatch 'instances marked REMOVE') 'no instance list and no instance wording when only installer files were found'
 $btns = @($script:Dialog.Window.Content.Children[$script:Dialog.Window.Content.Children.Count - 1].Children)
-Check ($btns.Count -eq 2 -and [string]$btns[0].Content -eq 'Remove' -and $btns[0].IsEnabled -and @($script:Dialog.Window.Tag.Gated).Count -eq 0) 'the Remove button works with one click (enabled, not gated on a word)'
-Check ($script:Dialog.Styles['Remove'] -eq 'Danger' -and $script:Dialog.Styles['Do not remove'] -eq 'Secondary') 'Remove is the red button; Do not remove stays neutral'
+Check ($btns.Count -eq 2 -and [string]$btns[0].Content -eq 'Quarantine selected files' -and $btns[0].IsEnabled) 'the quarantine button works with one click (enabled, not gated on a word)'
+Check ($script:Dialog.Styles['Quarantine selected files'] -eq 'Danger' -and $script:Dialog.Styles['Skip quarantine'] -eq 'Secondary') 'Quarantine is red and Skip quarantine stays neutral'
 Check ($script:Sent -ceq 'y' -and $script:CloseLock) 'all ticked: the engine gets its own y'
 
 $script:Untick = @('InstallerFile2', 'InstallerFile4'); $script:CloseLock = $false
@@ -73,14 +85,25 @@ Check ($script:Sent -ceq 'y skip 2,4' -and $script:CloseLock) 'files 2 and 4 unt
 
 $script:Untick = @('InstallerFile1', 'InstallerFile2', 'InstallerFile3', 'InstallerFile4')
 Resolve-Prompt $pending
-Check ($script:Sent -ceq 'y skip 1,2,3,4') 'all unticked: every file is named to stay (recorded as left in place, nothing quarantined)'
+$actions = $script:Dialog.Window.Content.Children[1].Children
+Check (-not $actions[0].IsEnabled -and $actions[1].IsEnabled -and $script:Sent -ceq 'n') 'empty selection cannot approve quarantine'
+$script:Dialog.Window.Tag.Checks['InstallerFile1'].IsChecked = $true
+Check ($actions[0].IsEnabled) 'selecting a file again enables removal'
 
 $script:Answer = 'cancel'; $script:Untick = @(); $script:CloseLock = $false
 Resolve-Prompt $pending
-Check ($script:Sent -ceq 'n' -and -not $script:CloseLock) 'Do not remove: the engine gets n'
+Check ($script:Sent -ceq 'n' -and -not $script:CloseLock) 'cancelling sends n'
 $script:Answer = $null
 Resolve-Prompt $pending
 Check ($script:Sent -ceq 'n') 'closing the box: the engine gets n, never yes'
+
+$script:Session.Answers.KeepIdentifiers = @('aaaa1111','bbbb2222')
+$script:View = New-View 2 2
+$script:Answer = 'skip'; $script:Untick = @('InstallerFile1','InstallerFile2')
+Resolve-Prompt $pending
+Check ($script:Dialog.Message -match 'will be kept' -and $script:Dialog.Message -notmatch 'will be removed' -and $script:Dialog.Window.Title -eq 'Confirm installer quarantine') 'kept instances are not described as removal targets'
+Check ($script:Sent -ceq 'n keep' -and -not $script:CloseLock) 'Skip quarantine records the decision without authorizing removal'
+$script:Session.Answers.KeepIdentifiers = @('bbbb2222')
 
 Write-Host 'Instances and installer files' -ForegroundColor Cyan
 $script:View = New-View 2 2

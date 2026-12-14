@@ -2,10 +2,10 @@
 
 Status (2026-11-10, `1.8.12-beta.1-offline.2`, branch `offline-split`):
 **phases 0 to 4 are built and tested against stubs; nothing has been accepted on a real PC.**
-The start panel toggles Offline half / Online half / Detect only / Stage tools (the Full run is
+The start panel lists Part 1 - Stage tools / Part 2 - Offline / Part 3 - Online / Detect only, in that order (the Full run is
 not offered in the window - owner, 2026-11-10: it is only Offline followed by Online; the core
 keeps the Full mode so the parity test can still prove it against `START-HERE.bat`), asks
-the batch file's questions, and removal needs the typed word `REMOVE`. The removal path has been
+the batch file's questions, and removal requires clicking Remove. The removal path has been
 exercised only with the real `Invoke-ReviewAndRemove.ps1` and a STUBBED remover - never a real
 removal. Phase 5 (view-only history of earlier runs, bundle, docs/09 rows) is partly done
 (zip verified; history is a plain list). See **section 12** for what the spikes found,
@@ -55,8 +55,6 @@ script (additive, with a test), and the GUI calls it. Never the other way round.
 | G7 | **`START-HERE*.bat` stay, unchanged, and remain the fallback.** | The GUI is unproven; the batch runner is field-tested. A tech can always drop back. |
 | G8 | **The GUI mirrors the guided runner (`START-HERE.bat`), not `sc-cleanup.ps1`.** Same step numbers (1-9, 6a-6e) on screen. | That is the flow technicians know and the one the tests and docs describe. |
 
-Not decided here, owner to rule (section 11): typed word versus button for the
-removal confirmation, and whether keep-selection is always visible.
 
 ---
 
@@ -171,11 +169,11 @@ to the text to send.
 |---|---|---|---|
 | `preflight.ps1:163`, `Invoke-ReviewAndRemove.ps1:104` | low disk, `Continue anyway? [y/N]` | warning with the measured free space from the lines above; Continue / Stop | `y` or `n` |
 | `preflight.ps1:383` | `Type Y once UAC is enabled, or F to force-continue` | the script's own red text; "UAC is now enabled" / "Force continue" / "Stop" | `Y`, `F`, or empty line (the script aborts on empty) |
-| `Invoke-ReviewAndRemove.ps1:317` | `Remove all detected ScreenConnect instances? [y/N]` or `Remove the instances that are NOT kept? [y/N]` | removal confirmation (section 6, step 5) | `y` or `n` |
+| `Invoke-ReviewAndRemove.ps1:317` | `Remove all detected ScreenConnect instances? [y/N]` or `Remove the instances that are NOT kept? [y/N]` | removal confirmation (section 6, step 5) | `y` (optionally with skip indexes), `n`, or `n keep` to record Skip quarantine without approval |
 | `Invoke-GUIScanner.ps1:219` | `When installation is finished, type DONE` | "Malwarebytes installation finished" / "Cancel this scanner" | `DONE` or `CANCEL` |
 | `Invoke-GUIScanner.ps1:254` | `When the Malwarebytes scan is finished ... type DONE` | "Scan finished and window closed" / "Cancel this scanner" | `DONE` or `CANCEL` |
 | `Persistence.Removal.psm1:206` | `Enter comma-separated candidate indices` | pick list of candidates (section 6, step 6d) | the indices, or empty |
-| `Persistence.Removal.psm1:216` | `Type REMOVE to confirm these exact targets` | text box; the technician types the word | exactly what was typed |
+| `Persistence.Removal.psm1` | `Type REMOVE to confirm these exact targets` | Review selected entries and click Remove | `REMOVE` or empty line |
 
 The keep-selection question (`Invoke-ReviewAndRemove.ps1:259`) is never
 reached: the GUI passes `-KeepIdentifier` instead, which the script already
@@ -189,8 +187,7 @@ Rules for kind B:
    remembered setting, never pre-typed, never on a timer.
 2. Closing a dialog with the window X sends the script's own default (the
    refusing answer). It never sends yes.
-3. For `Type REMOVE`, the GUI forwards the technician's own keystrokes. It does
-   not offer a button that types the word.
+3. The GUI sends `REMOVE` only after the technician confirms a nonempty persistence selection.
 4. **Unknown prompt fallback.** If the child is alive, has printed nothing for
    5 seconds, and the unfinished tail matches no pattern, show a generic box:
    "The tool is waiting for an answer:", the tail text, a text field, Send. An
@@ -305,7 +302,7 @@ Panels:
   type, service name and state, signature, install date (UTC), install
   directory. Each card has Remove (default) / Keep. Other remote-access
   products are a plain list labelled "reported only - this tool never removes
-  these". Below: "Remove N, keep M" and one Continue button. The script then
+  these". The summary offers Review removal, Review installer files or Skip removal. The script then
   runs, prints its own summary into the console pane, and its confirmation
   prompt opens the confirmation dialog, which lists the same instances again
   and says "Files are quarantined, never deleted". Zero instances: "nothing to
@@ -320,13 +317,13 @@ Panels:
 - **6d Persistence.** Runs automatically. Shows the inventory status
   (Complete / Incomplete) and the findings from `persistence\inventory.json`
   as a table. Heading text: "Heuristic matches, not malware verdicts". The
-  script's two prompts drive the selection list and the typed REMOVE box. When
+  two prompts drive selection and confirmation with the red Remove button. When
   rollback prerequisites are missing the engine does not offer removal; the
   GUI shows that as the reason, it does not work around it. One button:
   "Open review windows" (6e).
 - **7 AV uninstall.** Explanatory text from the batch file and one button,
   not preselected.
-- **8 Repair + diff.** The two unticked boxes, then Continue. Result banner:
+- **8 Repair + diff.** Choose Repair power options or Skip. Result banner:
   Clean / RESURRECTION DETECTED / INCOMPLETE / diff failed.
 - **9 Report.** Share result and the paste URL (or "not shared" with the
   reason), Open report, Open run folder, Desktop-copy result, final status.
@@ -457,14 +454,8 @@ The four proposals below were put to the owner on 2026-11-10 and the build went 
 them ("Implement"); they are **adopted as proposed, and the owner can overrule any of them
 before phase 3 is built.** None of them affects phases 0 to 2.
 
-1. **Removal confirmation: typed word or button?** The console asks for `y`.
-   Adopted: the dialog needs the word `REMOVE` typed (as persistence cleanup
-   already does), and the GUI then sends `y`. A plain button is easier to
-   click by accident than `y` is to type.
-   **Overruled by the owner on 2026-12-08 (1.8.13-beta.7):** the ScreenConnect
-   removal confirmation is one click on a red Remove button, no typed word.
-   Do not remove and the window X still send `n`. Persistence cleanup keeps
-   the typed `REMOVE`.
+1. **Removal confirmation.** Both GUI paths require a click on the red Remove button after review.
+   Closing or declining refuses the operation. Console prompts are unchanged.
 2. **Keep / Remove on every card?** Adopted: yes, default Remove, so the two
    SELECT launchers become one screen and remove-all stays the default. The
    alternative is a "Select mode" tick box on the Start screen that mirrors
@@ -572,8 +563,7 @@ A two-axis review (standards, spec) of the merged tree found the following; all 
 2. **Closing during a scan killed the scanner** (section 7). Closing during 6a-6c now asks, then ends
    only the step's own `powershell.exe` (`Stop-GuiChild -KeepDescendants`); the scanner window stays.
 3. **Step 5 could be closed before its confirmation** (section 7). Every step marked `Destructive` in
-   `steps.json` (5, 7, 8a) locks the window for its whole run; persistence cleanup locks once
-   `REMOVE` is typed.
+   `steps.json` (5, 7, 8a) locks the window for its whole run. Persistence cleanup locks on approval.
 4. **The unknown-prompt box could leave a script waiting forever** (4.3 rule 2). Its window X now
    sends an empty line (the scripts' own default); "This is not a question" quiets it for 60 s, after
    which it comes back if the tool is still waiting on the same text.
@@ -670,10 +660,9 @@ whose remover is stubbed.
    appears; steps 2 to 4 and the report run; the cards show the same relay hosts the console
    runner prints; the console stays open behind; closing during a step stops only that step.
 2. **Offline half on a lab PC with a real ScreenConnect**: mark one instance Keep, leave one on
-   Remove; the confirmation lists REMOVE / KEEP per instance and the button stays disabled until
-   `REMOVE` is typed exactly; the remover quarantines only the Remove one; the report labels the
-   kept one; a second run of persistence review shows the typed-`REMOVE` dialog with the
-   candidate list. Closing the window during removal must be refused.
+   Remove. Check that the confirmation lists REMOVE / KEEP per instance and only the selected
+   instance is quarantined after clicking Remove. Verify that persistence review lists only the selected
+   candidates. Closing the window during removal must be refused.
 3. **Online half**: continues the offline run; each scanner opens and can be driven (spike S5:
    the child runs with `CreateNoWindow`, so check KVRT, ESET, winget and the AV uninstallers
    really appear); the two Malwarebytes dialogs appear in the right order; the share link works.

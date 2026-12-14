@@ -181,6 +181,7 @@ function Resolve-UninstallCommand {
         $exe = $m.Groups[1].Value
         $args = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '' }
     }
+    $exe = [System.Environment]::ExpandEnvironmentVariables($exe)
     $resolved = $null
     if ([System.IO.Path]::IsPathRooted($exe)) {
         if (Test-Path -LiteralPath $exe -PathType Leaf) { $resolved = (Resolve-Path -LiteralPath $exe).Path }
@@ -193,7 +194,8 @@ function Resolve-UninstallCommand {
     $isSystemMsi = $false
     if ($resolvedLeaf -ieq 'msiexec.exe' -and $env:windir) {
         $systemRoot = Join-Path $env:windir 'System32'
-        $isSystemMsi = Test-PathContained -Root $systemRoot -Candidate $resolved
+        $wow64Root = Join-Path $env:windir 'SysWOW64'
+        $isSystemMsi = (Test-PathContained -Root $systemRoot -Candidate $resolved) -or (Test-PathContained -Root $wow64Root -Candidate $resolved)
     }
     if (-not (Test-AllowedAvPath -Path $resolved) -and -not $isSystemMsi) {
         # A registry value may resolve to a real executable outside the product
@@ -220,52 +222,52 @@ function Open-Uninstaller {
         if (-not $winget) {
             Say ("  winget not found - falling back to the vendor uninstaller GUI for " + $Product.DisplayName) 'Yellow'
         } else {
-            $us = 'winget uninstall -e --id ' + $wingetId + ' --accept-package-agreements --accept-source-agreements'
+            $us = 'winget uninstall -e --id ' + $wingetId + ' --accept-source-agreements'
             Say ("  Uninstalling via winget: " + $us) 'Cyan'
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.UseShellExecute = $true
             $psi.FileName = $winget.Source
-            $psi.Arguments = 'uninstall -e --id ' + $wingetId + ' --accept-package-agreements --accept-source-agreements'
+            $psi.Arguments = 'uninstall -e --id ' + $wingetId + ' --accept-source-agreements'
             $proc = $null
+            $wingetLaunchErr = $null
             try {
                 $proc = [System.Diagnostics.Process]::Start($psi)
             } catch {
-                return [pscustomobject]@{
-                    DisplayName = $Product.DisplayName
-                    UninstallString = $us
-                    OpenedAt = $start.ToString('o')
-                    ClosedAt = $null
-                    Status = 'LaunchFailed'
-                    Error = $_.Exception.Message
-                    Method = 'winget'
-                }
+                $wingetLaunchErr = $_.Exception.Message
             }
             $closed = $null
             $exitCode = $null
+            $status = 'LaunchFailed'
             if ($proc) {
                 # Block until winget finishes (or the safety cap is hit).
                 $exited = $proc.WaitForExit([int]($TimeoutMinutes * 60 * 1000))
                 if ($exited) {
                     $closed = (Get-Date).ToString('o')
-                    $status = 'ClosedByUser'
                     try { $exitCode = $proc.ExitCode } catch { }
+                    if ($null -eq $exitCode -or $exitCode -eq 0) {
+                        $status = 'ClosedByUser'
+                    } else {
+                        $status = 'WingetFailed'
+                    }
                 } else {
                     # Timed out: leave the process running (do not kill mid-uninstall).
                     $status = 'TimeoutLeftRunning'
                 }
-            } else {
-                $status = 'LaunchFailed'
             }
-            return [pscustomobject]@{
-                DisplayName = $Product.DisplayName
-                UninstallString = $us
-                OpenedAt = $start.ToString('o')
-                ClosedAt = $closed
-                Status = $status
-                Error = $null
-                Method = 'winget'
-                ExitCode = $exitCode
+            if ($status -eq 'ClosedByUser' -or $status -eq 'TimeoutLeftRunning') {
+                return [pscustomobject]@{
+                    DisplayName = $Product.DisplayName
+                    UninstallString = $us
+                    OpenedAt = $start.ToString('o')
+                    ClosedAt = $closed
+                    Status = $status
+                    Error = $null
+                    Method = 'winget'
+                    ExitCode = $exitCode
+                }
             }
+            $whyFallback = if ($wingetLaunchErr) { $wingetLaunchErr } elseif ($null -ne $exitCode) { "exit code $exitCode" } else { $status }
+            Say ("  winget uninstall did not succeed ($whyFallback) - falling back to vendor uninstaller for " + $Product.DisplayName) 'Yellow'
         }
     }
 
@@ -480,9 +482,10 @@ function Invoke-WithSweep {
     $r | Add-Member -NotePropertyName 'LeftoverSweep' -NotePropertyValue 'Ran' -Force
     $moves = @(Clear-ProductLeftovers -Product $Product -QuarantineRoot $quarantineRoot)
     if ($moves.Count -gt 0) {
-        $r | Add-Member -NotePropertyName 'LeftoversMoved' -NotePropertyValue $moves.Count -Force
+        $movedCount = @($moves | Where-Object { $_.Status -eq 'MovedToQuarantine' }).Count
+        $r | Add-Member -NotePropertyName 'LeftoversMoved' -NotePropertyValue $movedCount -Force
         $r | Add-Member -NotePropertyName 'Leftovers' -NotePropertyValue $moves -Force
-        Say ("  Leftover sweep: " + $moves.Count + " item(s) moved to quarantine under:") 'Yellow'
+        Say ("  Leftover sweep: " + $movedCount + " of " + $moves.Count + " item(s) moved to quarantine under:") 'Yellow'
         Say ("    " + $quarantineRoot) 'DarkGray'
         foreach ($m in $moves) {
             Say ("    - " + $m.Source + "  [" + $m.Status + "]") 'DarkGray'

@@ -242,6 +242,30 @@ $result = Invoke-TestRestorePoint -Description 'unit test point'
 Assert-Equal 'CreateFailed' $result.Status 'a generic creation failure is not classified as throttling'
 Assert-True ($result.CanContinue -eq $false) 'a recent point does not waive an actual creation error'
 
+# Localized Windows throttle warnings (e.g. German Windows when preflight is
+# run twice in a row) include the untranslated registry value name
+# SystemRestorePointCreationFrequency and must still be recognized as Throttled.
+$germanThrottleFull = "Ein neuer Systemwiederherstellungspunkt kann nicht erstellt werden, da innerhalb der letzten 1440 Minuten bereits einer erstellt wurde. Erstellen Sie den DWORD-Wert 'SystemRestorePointCreationFrequency' unter 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\SystemRestore'."
+Reset-Fakes -CreateOnCheckpoint $false -CheckpointWarning $germanThrottleFull
+[void]$global:Fake.Points.Add($existing)
+$result = Invoke-TestRestorePoint -Description 'unit test point'
+Assert-Equal 'Throttled' $result.Status 'a German throttled checkpoint warning is recognized as Throttled'
+Assert-True ($result.CanContinue -eq $true) 'a German throttled checkpoint with a verified recent point permits continuing'
+
+$germanThrottleShort = 'Ein neuer Systemwiederherstellungspunkt kann nicht erstellt werden, da innerhalb der letzten 1440 Minuten bereits ein Systemwiederherstellungspunkt erstellt wurde.'
+Reset-Fakes -CreateOnCheckpoint $false -CheckpointWarning $germanThrottleShort
+[void]$global:Fake.Points.Add($existing)
+$result = Invoke-TestRestorePoint -Description 'unit test point'
+Assert-Equal 'Throttled' $result.Status 'a short German throttled checkpoint warning without the registry hint is still Throttled'
+Assert-True ($result.CanContinue -eq $true) 'a short German throttled checkpoint with a verified recent point permits continuing'
+
+$otherLocaleThrottle = "Impossible de creer un point de restauration systeme (SystemRestorePointCreationFrequency)."
+Reset-Fakes -CreateOnCheckpoint $false -CheckpointWarning $otherLocaleThrottle
+[void]$global:Fake.Points.Add($existing)
+$result = Invoke-TestRestorePoint -Description 'unit test point'
+Assert-Equal 'Throttled' $result.Status 'any non-English locale throttle warning with SystemRestorePointCreationFrequency is Throttled'
+Assert-True ($result.CanContinue -eq $true) 'any non-English locale throttle warning with a verified recent point permits continuing'
+
 # Missing, stale, unknown and future-dated points never satisfy the gate,
 # even when Windows emits a throttle warning or error.
 foreach ($throttleStream in @('Warning', 'Error')) {

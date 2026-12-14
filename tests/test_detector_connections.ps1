@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'detect-remote-access.ps1'), [ref]$tokens, [ref]$errors)
-foreach ($name in @('Test-AnyLike','Get-ScIdentifier','Find-ScParamBlob','Get-ConnectionsForPids','Invoke-ScreenConnectModule')) {
+foreach ($name in @('Test-AnyLike','Get-ScIdentifier','Get-ScParamCandidate','Get-ScParameterPair','ConvertFrom-ScParamBlob','Test-ScLaunchBlob','Test-ScLaunchString','Get-ScParamBlobRank','Find-ScParamBlob','Get-LaunchExePath','Get-ConnectionsForPids','Invoke-ScreenConnectModule')) {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }

@@ -274,7 +274,13 @@ function Invoke-MalwarebytesOfflineFallback {
         }
         Write-Host ("Downloading Malwarebytes fallback installer: " + $FallbackUrl) -ForegroundColor Cyan
         try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-        Invoke-WebRequest -Uri $FallbackUrl -OutFile $part -UseBasicParsing -ErrorAction Stop
+        $prevProg = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $FallbackUrl -OutFile $part -UseBasicParsing -TimeoutSec 900 -ErrorAction Stop
+        } finally {
+            $ProgressPreference = $prevProg
+        }
         $downloaded = Get-Item -LiteralPath $part -ErrorAction Stop
         if ($downloaded.Length -lt $script:MalwarebytesFallbackMinimumBytes -or
             -not (Test-PeExecutable -Path $part)) {
@@ -394,8 +400,8 @@ if ($DiagnosticsOnly) {
     $result = [ordered]@{
         Tool                = 'Malwarebytes.Malwarebytes (winget install)'
         Status              = 'InstallFailed'
-        StartTimeUtc        = $start.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
-        EndTimeUtc          = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')
+        StartTimeUtc        = $start.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+        EndTimeUtc          = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
         DurationSeconds     = 0
         ProcessExitCode     = $InstallerExitCode
         InstallExitCode     = $InstallerExitCode
@@ -844,8 +850,8 @@ elseif ($earlyExit) { $status = 'ExitedEarly' }
 $result = @{
     Tool                  = $toolLabel
     Status                = $status
-    StartTimeUtc          = $start.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
-    EndTimeUtc            = $end.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+    StartTimeUtc          = $start.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+    EndTimeUtc            = $end.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
     DurationSeconds       = $duration
     ProcessExitCode       = $exitCode
     WingetExitCode        = $wingetExitCode

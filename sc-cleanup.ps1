@@ -67,7 +67,7 @@ if (($ResetLocalGpo -or $AllowManagedDevice) -and -not $RepairPowerOptions) {
 # -----------------------------------------------------------------------------
 # Constants & script metadata
 # -----------------------------------------------------------------------------
-$ScriptVersion = '1.8.13-beta.8'
+$ScriptVersion = '1.8.13-beta.10'
 $ScriptName = 'sc-cleanup.ps1'
 $PipelineStages = @(
     @{ Id = 0; Name = 'Preflight';            SkipFlag = '' },
@@ -140,6 +140,9 @@ function Test-UacEnabled {
 function Test-IsServerOS {
     try {
         $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        if ($null -ne $os -and $null -ne $os.ProductType) {
+            return ([int]$os.ProductType -ne 1)
+        }
         $caption = $os.Caption
         return $caption -match '(?i)Server'
     } catch {
@@ -701,7 +704,7 @@ $stage1Result = Invoke-Stage -StageId 1 -StageName 'Snapshot (Before)' -SkipFlag
     $beforeSnapshot = Join-Path $WorkDir 'snapshot_before.json'
     $incidentDaysInt = 0
     if ($IncidentDate) {
-        $incidentDateTime = [DateTime]::Parse($IncidentDate)
+        $incidentDateTime = [DateTime]::Parse($IncidentDate, [System.Globalization.CultureInfo]::InvariantCulture)
         $incidentDaysInt = [int]([math]::Max(0, [math]::Round((Get-Date).Subtract($incidentDateTime).TotalDays)))
     }
 
@@ -755,13 +758,20 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $findings = Get-Content -LiteralPath $findingsJson -Raw | ConvertFrom-Json
     $screenConnect = Get-PropertyValue $findings 'ScreenConnect'
     $instances = @()
+    $renamedInstances = @()
+    $reviewFindings = @()
     # NOTE: do NOT wrap this call in an outer @(). Get-JsonItems already
     # comma-protects its return value so an empty result stays Count=0; an
     # outer @() re-enumerates that single protected pipeline object and
     # turns a genuinely EMPTY array into a phantom 1-element array (whose
     # element is the empty array itself) - "Found 1 instance" with no real
     # data, which is why nothing was ever found to remove.
-    if ($screenConnect) { $instances = Get-JsonItems (Get-PropertyValue $screenConnect 'Instances') }
+    if ($screenConnect) {
+        $allInstances = Get-JsonItems (Get-PropertyValue $screenConnect 'Instances')
+        $instances = @($allInstances | Where-Object { -not [bool](Get-PropertyValue $_ 'Renamed') })
+        $renamedInstances = @($allInstances | Where-Object { [bool](Get-PropertyValue $_ 'Renamed') })
+        $reviewFindings = Get-JsonItems (Get-PropertyValue $screenConnect 'ReviewFindings')
+    }
     # ScreenConnect installer files left in user folders (Downloads, Desktop,
     # Documents, Temp). Same rule as the instances: approved together, moved
     # to quarantine, never deleted.
@@ -770,6 +780,12 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $removeInstances = New-Object System.Collections.ArrayList
     Write-StageLog ("Found " + $instances.Count + " ScreenConnect instance(s).")
     Write-StageLog ("Found " + $installerFiles.Count + " ScreenConnect installer file(s) in user folders.")
+    if ($renamedInstances.Count -gt 0) {
+        Write-StageLog ("Found " + $renamedInstances.Count + " RENAMED ScreenConnect copy(ies) (excluded from automatic removal - remove by hand).") 'Warn'
+    }
+    if ($reviewFindings.Count -gt 0) {
+        Write-StageLog ("Found " + $reviewFindings.Count + " review-only ScreenConnect finding(s) (excluded from automatic removal; see report).") 'Warn'
+    }
 
     $instanceNumber = 0
     foreach ($instance in $instances) {
@@ -841,7 +857,7 @@ $stage3Result = Invoke-Stage -StageId 3 -StageName 'Review Gate' -SkipFlag '' -S
     $plan | ConvertTo-Json -Depth 12 | Set-Content -Path $planJson -Encoding UTF8 -NoNewline
     $removalCount = $removeInstances.Count + $installerFiles.Count
     Write-StageLog ("Review plan written: " + $planJson + " (" + $removalCount + " removal candidate(s))")
-    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removalCount }
+    return @{ PlanJson = $planJson; RemovalConfirmed = $removalConfirmed; RemovalCount = $removalCount; RenamedCount = $renamedInstances.Count }
 }
 
 # -----------------------------------------------------------------------------
@@ -881,7 +897,13 @@ $stage4Result = Invoke-Stage -StageId 4 -StageName 'Contain + Remove' -SkipFlag 
     # A partial/failed removal exits 1. That is precisely when the after-snapshot,
     # diff and report matter most, so record it and carry on rather than aborting
     # the pipeline before any of that is produced.
-    if ($rc -ne 0) {
+    $renamedCount = 0
+    if ($stage3Result.Result -and $stage3Result.Result.ContainsKey('RenamedCount')) { $renamedCount = [int]$stage3Result.Result.RenamedCount }
+    if ($renamedCount -gt 0) {
+        if ($rc -eq 0) { $rc = 1 }
+        Write-StageLog ("Removal INCOMPLETE: " + $renamedCount + " renamed ScreenConnect copy(ies) were skipped by automatic removal - remove by hand.") 'Error'
+        Add-Content -Path $MasterLogPath -Value ("Removal: INCOMPLETE (" + $renamedCount + " renamed copy(ies) require manual removal)") -Encoding UTF8
+    } elseif ($rc -ne 0) {
         Write-StageLog ("Removal exited " + $rc + " - continuing to produce manifest/diff/report.") 'Warn'
         Add-Content -Path $MasterLogPath -Value ("Removal: INCOMPLETE (exit " + $rc + ")") -Encoding UTF8
     }
@@ -1222,7 +1244,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     $beforeSnapshot = $stage1Result.Result.SnapshotPath
     $incidentDaysInt = 0
     if ($IncidentDate) {
-        $incidentDateTime = [DateTime]::Parse($IncidentDate)
+        $incidentDateTime = [DateTime]::Parse($IncidentDate, [System.Globalization.CultureInfo]::InvariantCulture)
         $incidentDaysInt = [int]([math]::Max(0, [math]::Round((Get-Date).Subtract($incidentDateTime).TotalDays)))
     }
 
@@ -1287,6 +1309,14 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     $resurrectionMatches = @()
     if ($diffResult) {
         Write-StageLog "Resurrection detection: checking for re-appearance of removed items..."
+        if ($diffVerdict -eq 'RESURRECTION') {
+            $resurrected = $true
+            foreach ($sp in (Get-JsonItems (Get-PropertyValue $diffResult 'TargetsStillPresent'))) {
+                $spText = [string](Get-PropertyValue $sp 'Target')
+                if (-not $spText) { $spText = [string]$sp }
+                if ($spText -and $resurrectionMatches -notcontains $spText) { $resurrectionMatches += $spText }
+            }
+        }
         $manifestEntries = @()
         if ($manifest -and $manifest.Entries) { $manifestEntries = Get-JsonItems $manifest.Entries }
         foreach ($section in (Get-JsonItems $diffResult.Sections)) {
@@ -1298,7 +1328,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
                     $targetMatch = $target -and ([string]$added).IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
                     $instanceMatch = $instanceId -and ([string]$added).IndexOf($instanceId, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
                     if ($targetMatch -or $instanceMatch) {
-                        $resurrectionMatches += [string]$added
+                        if ($resurrectionMatches -notcontains [string]$added) { $resurrectionMatches += [string]$added }
                         $resurrected = $true
                     }
                 }
@@ -1312,8 +1342,9 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
     # with -procmon): the .pml is the evidence that answers "what reinstalled
     # it?" for the paths the diff just flagged.
     $procmonPml = $null
-    if ($stage7Result -and $stage7Result.Result -and $stage7Result.Result.PmlPath -and (Test-Path -LiteralPath $stage7Result.Result.PmlPath)) {
-        $procmonPml = $stage7Result.Result.PmlPath
+    $stage7Pml = if ($stage7Result -and $stage7Result.Result) { Get-PropertyValue $stage7Result.Result 'PmlPath' } else { $null }
+    if ($stage7Pml -and (Test-Path -LiteralPath $stage7Pml)) {
+        $procmonPml = $stage7Pml
     }
     if ($resurrected -and $procmonPml) {
         Write-StageLog ("Procmon capture available: " + $procmonPml) 'Cyan'
@@ -1373,6 +1404,7 @@ $stage8Result = Invoke-Stage -StageId 8 -StageName 'Snapshot (After)+Diff' -Skip
             AfterSnapshot=$afterPath;BeforeSnapshot=$beforePath;DiffPath=$failedDiffPath
             Resurrected=$false;DiffResult=$failedDiff;DiffVerdict='INCOMPLETE';DiffIncomplete=$true
             RemovalManifest=(Join-Path $WorkDir 'removal-manifest.json');RemovalManifestData=$null
+            PowerOptionsRepairPath=$null;PowerOptionsRepairExitCode=$null;PowerOptionsRepairAttempted=$false
         }
     }
 }
@@ -1401,7 +1433,7 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     if ($powerOptionsRepairPath -and (Test-Path -LiteralPath $powerOptionsRepairPath -PathType Leaf)) { $repArgs += @('-PowerOptionsRepair', $powerOptionsRepairPath) }
     $reportDiffPath = if ($stage8Result -and $stage8Result.Result -and $stage8Result.Result.DiffPath) { [string]$stage8Result.Result.DiffPath } else { $null }
     if ($reportDiffPath) { $repArgs += @('-DiffPath', $reportDiffPath) }
-    $avUninstallResults = if ($stage6Result -and $stage6Result.Result -and $stage6Result.Result.ResultsPath) { $stage6Result.Result.ResultsPath } else { $null }
+    $avUninstallResults = if ($stage6Result -and $stage6Result.Result) { Get-PropertyValue $stage6Result.Result 'ResultsPath' } else { $null }
     if ($avUninstallResults -and (Test-Path -LiteralPath $avUninstallResults)) { $repArgs += @('-AVUninstall', $avUninstallResults) }
     # Scanner status into the report (docs/06 rules 9-10): pass the results
     # file when Stage 5 ran; pass -ScannersSkipped when -sa suppressed it so
@@ -1447,14 +1479,15 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     if ($findings) {
         $otherTargets = Get-JsonItems (Get-PropertyValue $findings 'OtherTargets')
         foreach ($otherTarget in $otherTargets) {
-            $otherTotal += @(Get-JsonItems (Get-PropertyValue $otherTarget 'Hits')).Count
+            $otherHits = Get-JsonItems (Get-PropertyValue $otherTarget 'Hits')
+            $otherTotal += $otherHits.Count
         }
     }
     $repairPath = $null
     $repairExit = $null
     if ($stage8Result -and $stage8Result.Result) {
-        $repairPath = $stage8Result.Result.PowerOptionsRepairPath
-        $repairExit = $stage8Result.Result.PowerOptionsRepairExitCode
+        $repairPath = Get-PropertyValue $stage8Result.Result 'PowerOptionsRepairPath'
+        $repairExit = Get-PropertyValue $stage8Result.Result 'PowerOptionsRepairExitCode'
     }
     $summary = @{
         GeneratedUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
@@ -1549,26 +1582,18 @@ $stage9Result = Invoke-Stage -StageId 9 -StageName 'Report' -SkipFlag '' -StageB
     # run-root original is preserved; a failed copy is reported visibly (never
     # silently swallowed) but does not fail the stage - the report exists in
     # the run root either way.
+    # tools\ReportCopies.psm1 names the copy after the PC and the run's start time (another run
+    # never overwrites it) and keeps a second copy in <output root>\Reports.
     try {
         $desktopDir = [Environment]::GetFolderPath('Desktop')
-        if (-not $desktopDir) { $desktopDir = Join-Path $env:USERPROFILE 'Desktop' }
-        if ($desktopDir -and (Test-Path -LiteralPath $reportHtml)) {
-            $desktopReport = Join-Path $desktopDir 'report.html'
-            $reportOnDesktop = $false
-            try {
-                $reportOnDesktop = ([System.IO.Path]::GetFullPath($reportHtml) -ieq [System.IO.Path]::GetFullPath($desktopReport))
-            } catch {
-                $reportOnDesktop = $false
-            }
-            if ($reportOnDesktop) {
-                Write-StageLog "Report is already on the Desktop - no copy needed."
-            } else {
-                Copy-Item -LiteralPath $reportHtml -Destination $desktopReport -Force -ErrorAction Stop
-                Write-StageLog ("Report copy placed on the Desktop: " + $desktopReport)
-            }
+        if (Test-Path -LiteralPath $reportHtml) {
+            Import-Module (Join-Path $ScriptRoot 'tools\ReportCopies.psm1') -Force
+            $copies = Publish-SccReportCopies -ReportPath $reportHtml -DesktopDir $desktopDir
+            Write-StageLog ("Report copy placed on the Desktop: " + $copies.DesktopCopy)
+            Write-StageLog ("Report backup (all runs are kept here): " + $copies.ArchiveCopy)
         }
     } catch {
-        Write-StageLog ("Could not copy report.html to the Desktop: " + $_.Exception.Message) 'Warn'
+        Write-StageLog ("Could not copy report.html to the Desktop or the Reports backup folder: " + $_.Exception.Message) 'Warn'
     }
 
     return @{ ReportHtml = $reportHtml; ResultsJson = $resultsJson; FindingsJson = $findingsJson; ReportUploadExitCode = $reportUploadExitCode; ConnectWisePackage = $reportUploadPackage }

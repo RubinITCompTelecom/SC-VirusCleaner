@@ -25,7 +25,7 @@ Check 'shared installer block identical in both scripts' ($null -ne $detectBlock
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'remove-screenconnect.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'remove-screenconnect.ps1 did not parse.' }
-foreach ($name in @('Get-ScInstallerScanRoots', 'Get-ScInstallerProductName', 'Test-ScInstallerFile', 'Find-ScInstallerFiles',
+foreach ($name in @('Test-ScLocalFileAvailable', 'Get-ScInstallerScanRoots', 'Get-ScInstallerProductName', 'Test-ScInstallerFile', 'Find-ScInstallerFiles',
                     'Test-PathContained', 'Get-Sha256File', 'Get-Sha256Hex', 'Get-PathIdentityHash', 'Get-EntryPropertySafe',
                     'Get-SafeInstanceDirectoryName', 'Get-SafeInstanceFileStem', 'Move-ToQuarantine',
                     'Test-PlannedInstallerFile', 'Invoke-InstallerFileQuarantine')) {

@@ -283,7 +283,11 @@ function Resolve-GuiListToken {
     param($Session, [string]$Name)
     $phase = $Session.Phase
     switch ($Name) {
-        'PreflightArgs' { if ($phase -eq 'OFFLINE' -or $phase -eq 'DETECT') { return @('-SkipToolPack') }; return @() }
+        'PreflightArgs' {
+            if ($phase -eq 'DETECT') { return @('-SkipToolPack', '-SkipRestore') }
+            if ($phase -eq 'OFFLINE') { return @('-SkipToolPack') }
+            return @()
+        }
         'PersistArgs'   { if ($phase -eq 'OFFLINE' -or $phase -eq 'ONLINE') { return @('-InventorySectionTimeoutSeconds', '240', '-InventoryTotalTimeoutSeconds', '600') }; return @() }
         'AfterScansReportArgs' {
             # Online report evidence is selected from this run root only.
@@ -652,6 +656,18 @@ function Get-GuiFinalStatus {
     return [int]$Session.PipeRc
 }
 
+function Publish-GuiReportCopies {
+    # The Desktop copy and the C:\RIT-SCC\Reports backup, under the readable name. Same helper and
+    # the same call as START-HERE.bat (tools\ReportCopies.psm1), run in a child process (the GUI
+    # loads no engine module itself). Returns 0 when both copies were written.
+    param($Session, [string]$Report, [string]$DesktopDir = '')
+    $d = $DesktopDir
+    if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
+    $cmd = "try { Import-Module (Join-Path `$env:SCC_DP0 'tools\ReportCopies.psm1'); `$null = Publish-SccReportCopies -ReportPath `$env:SCC_REPORT -DesktopDir `$env:SCC_DESKTOP } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }"
+    $r = Invoke-GuiCapture -Arguments ('-NoProfile -ExecutionPolicy Bypass -Command ' + (ConvertTo-GuiArg $cmd)) -Environment @{ SCC_DP0 = $Session.ToolRoot; SCC_REPORT = $Report; SCC_DESKTOP = [string]$d }
+    return $(if ($r.ExitCode -eq 0) { 0 } else { 1 })
+}
+
 function Invoke-GuiBuiltin {
     # The few things the batch file does itself rather than through a script: open the
     # report and leave a copy on the Desktop. Returns an exit code (0 = fine).
@@ -660,27 +676,14 @@ function Invoke-GuiBuiltin {
     switch ($Action.Builtin) {
         'OpenReportAndDesktopCopy' {
             if ($NoOpen) { $Session.ReportOpened = $true; return 0 }
-            $rc = 0
             try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"' + ($report -replace '/', '\') + '"') } catch { }
             try { Start-Process -FilePath ($report -replace '/', '\'); $Session.ReportOpened = $true } catch { $Session.ReportOpened = $false }
-            try {
-                $d = $DesktopDir
-                if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
-                if (-not $d) { $d = Join-Path $env:USERPROFILE 'Desktop' }
-                Copy-Item -LiteralPath ($report -replace '/', '\') -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop
-            } catch { $rc = 1 }
-            return $rc
+            return (Publish-GuiReportCopies -Session $Session -Report ($report -replace '/', '\') -DesktopDir $DesktopDir)
         }
         'DesktopCopyRefresh' {
             if ($NoOpen) { return 0 }
-            try {
-                $d = $DesktopDir
-                if (-not $d) { $d = [Environment]::GetFolderPath('Desktop') }
-                if (-not $d) { $d = Join-Path $env:USERPROFILE 'Desktop' }
-                # The share adds the paste link to the report it shared (the after-scans one when it was rebuilt).
-                Copy-Item -LiteralPath (Get-GuiShareTargets -Session $Session).Report -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop
-                return 0
-            } catch { return 1 }
+            # The share adds the paste link to the report it shared (the after-scans one when it was rebuilt).
+            return (Publish-GuiReportCopies -Session $Session -Report (Get-GuiShareTargets -Session $Session).Report -DesktopDir $DesktopDir)
         }
         default { throw ('Unknown builtin: ' + $Action.Builtin) }
     }
@@ -778,13 +781,16 @@ function Receive-GuiChildStream {
     if ($IsError) { $task = $Child.ErrTask; $buf = $Child.ErrBuf; $reader = $Child.Process.StandardError }
     else { $task = $Child.OutTask; $buf = $Child.OutBuf; $reader = $Child.Process.StandardOutput }
     $eof = $(if ($IsError) { $Child.ErrEof } else { $Child.OutEof })
-    while ((-not $eof) -and $task.IsCompleted) {
+    $chunks = 0
+    $maxChunksPerTick = 32
+    while ((-not $eof) -and $task.IsCompleted -and $chunks -lt $maxChunksPerTick) {
         $n = 0
         if (-not $task.IsFaulted -and -not $task.IsCanceled) { $n = $task.Result }
         if ($n -le 0) { $eof = $true; break }
         # (Not $buf[0..($n - 1)]: that boxes every character on its way through the range operator.)
         Add-GuiChildText -Child $Child -Text (New-Object string -ArgumentList $buf, 0, $n) -IsError $IsError
         $task = $reader.ReadAsync($buf, 0, $buf.Length)
+        $chunks++
     }
     if ($IsError) { $Child.ErrTask = $task; $Child.ErrEof = $eof } else { $Child.OutTask = $task; $Child.OutEof = $eof }
 }
@@ -996,7 +1002,9 @@ function Get-GuiFindingsView {
     param([string]$Path)
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
-        Instances = @(); InstallerFiles = @(); OtherTargets = @(); ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
+        Instances = @(); ManualReviewInstances = @(); InstallerFiles = @(); OtherTargets = @()
+        ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
+        ReviewFindingsCount = 0; ActivityEventCount = 0
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1007,7 +1015,9 @@ function Get-GuiFindingsView {
     $sc = Get-GuiProp $f 'ScreenConnect'
     $raw = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Instances'))
     $view.ParseIssueCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ParseIssues')).Count
-    # Known-campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
+    $view.ReviewFindingsCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ReviewFindings')).Count
+    $view.ActivityEventCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'ActivityEvents')).Count
+    # Campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
     # the cards stay neutral (D4); the report says what matched and where.
     $campHigh = @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'CampaignCheck') 'Findings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count
     foreach ($ci in $raw) { $campHigh += @(ConvertTo-GuiItems (Get-GuiProp $ci 'Warnings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count }
@@ -1024,9 +1034,10 @@ function Get-GuiFindingsView {
     $view.InstallerFiles = @($files)
 
     $items = New-Object System.Collections.ArrayList
+    $manualItems = New-Object System.Collections.ArrayList
     $n = 0
     foreach ($inst in $raw) {
-        $n++
+        $isRenamed = [bool](Get-GuiProp $inst 'Renamed')
         $id = Get-GuiProp $inst 'Identifier'
         if (-not $id) { $id = Get-GuiProp $inst 'Key' }
         if (-not $id) { $id = '(unidentified)' }
@@ -1035,6 +1046,19 @@ function Get-GuiFindingsView {
         $relay = $hostName
         if ($hostName -and $port) { $relay = $hostName + ':' + $port }
         $file = Get-GuiProp $inst 'File'
+        if ($isRenamed) {
+            [void]$manualItems.Add([pscustomobject]@{
+                    Number = 0; Identifier = [string]$id; Renamed = $true
+                    Relay = $relay; RelayHost = $hostName; RelayPort = [string]$port
+                    SessionType = [string](Get-GuiProp $inst 'SessionType')
+                    ServiceName = [string](Get-GuiProp $inst 'ServiceName'); ServiceState = [string](Get-GuiProp $inst 'ServiceState')
+                    SignatureStatus = [string](Get-GuiProp $file 'SignatureStatus'); SignerSubject = [string](Get-GuiProp $file 'SignerSubject')
+                    InstalledUtc = ''; InstallDir = ''; MainExe = [string](Get-GuiProp $inst 'MainExe')
+                    KeepSelectable = $false
+                })
+            continue
+        }
+        $n++
         [void]$items.Add([pscustomobject]@{
                 Number = $n; Identifier = [string]$id
                 Relay = $relay; RelayHost = $hostName; RelayPort = [string]$port
@@ -1045,6 +1069,7 @@ function Get-GuiFindingsView {
                 KeepSelectable = $true
             })
     }
+    $view.ManualReviewInstances = @($manualItems.ToArray())
     # -KeepIdentifier matches by identifier, case-insensitively. An unidentified or repeated
     # identifier would match more than one card, so those cannot be kept one at a time.
     $groups = @{}

@@ -201,7 +201,7 @@ echo   1 toolpack  2 preflight  3 snapshot  4 detect  5 remove
 echo   6 scanners  7 AV uninstall  8 diff  9 report
 goto :banner_done
 :banner_offline
-echo   SC-VIRUSCLEANER - OFFLINE (no internet needed)
+echo   SC-VIRUSCLEANER - PART 2: OFFLINE (no internet needed)
 echo   Runs by itself except Step 4, which asks ONE typed
 echo   confirmation before removal. Ctrl+C aborts.
 echo.
@@ -213,7 +213,7 @@ echo   Nothing is downloaded or uploaded. Afterwards, once the PC is
 echo   online, run START-HERE-ONLINE.bat for the virus scans.
 goto :banner_done
 :banner_online
-echo   SC-VIRUSCLEANER - ONLINE (needs internet)
+echo   SC-VIRUSCLEANER - PART 3: ONLINE (needs internet)
 echo   Run this after START-HERE-OFFLINE.bat, once the PC is online.
 echo   Ctrl+C aborts.
 echo.
@@ -567,7 +567,9 @@ if not defined FINDINGS_JSON (
             rem the current user's Desktop. The run-root original is preserved;
             rem a failed copy is reported visibly (never silent) and marks the
             rem run, but never hides the local report.
-            powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); if(-not $d){$d=Join-Path $env:USERPROFILE 'Desktop'}; Copy-Item -LiteralPath '!SCC_RUN_ROOT!\report.html' -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop; Write-Host ('[i] Report copy on Desktop: ' + (Join-Path $d 'report.html'))"
+            rem tools\ReportCopies.psm1 names the copy after the PC and the run's start time, so
+            rem another run never overwrites it, and keeps a second copy in C:\RIT-SCC\Reports.
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Import-Module (Join-Path $env:SCC_DP0 'tools\ReportCopies.psm1'); $null = Publish-SccReportCopies -ReportPath (Join-Path $env:SCC_RUN_ROOT 'report.html') -DesktopDir ([Environment]::GetFolderPath('Desktop')) } catch { Write-Host ('    [WARN] ' + $_.Exception.Message); exit 1 }"
             if errorlevel 1 (
                 echo     [WARN] Could not copy report.html to the current user's Desktop - see the message above.
                 if "!PIPE_RC!"=="0" set "PIPE_RC=1"
@@ -602,12 +604,12 @@ set FINDINGS_JSON=
 echo.
 echo  ============================================================
 echo   Done. Run artifacts: !SCC_RUN_ROOT!
-echo   See plan.json, removal-manifest.json, quarantine\, report.html.
+echo   See plan.json, removal-manifest.json, quarantine\quarantine.zip, report.html.
 echo   Review the report, if produced, for relay host and parse problems.
 echo  ============================================================
 if /i "!SCC_PHASE!"=="OFFLINE" (
     echo.
-    echo   OFFLINE HALF FINISHED. Nothing was downloaded or uploaded.
+    echo   PART 2 - OFFLINE - FINISHED. Nothing was downloaded or uploaded.
     echo   When this PC is online again, run START-HERE-ONLINE.bat to stage
     echo   and run the antivirus scanners and share the report.
 )
@@ -646,12 +648,12 @@ exit /b 0
 :stage_only
 echo.
 echo  ============================================================
-echo   STAGE TOOLS - needs internet
+echo   PART 1: STAGE TOOLS - needs internet
 echo   Downloads the tool pack and the KVRT / ESET scanners into this
 echo   folder. Run it on a separate, clean, connected PC - not on the
 echo   infected one - then copy this whole folder to the client PC and
-echo   run the offline half there first. Malwarebytes is not
-echo   staged here: the online half installs it when it runs.
+echo   run Part 2 (START-HERE-OFFLINE.bat) there first. Malwarebytes is not
+echo   staged here: Part 3 (Online) installs it when it runs.
 echo  ============================================================
 echo.
 cd /d "!SCC_DP0!"
@@ -708,7 +710,7 @@ if not "!UPLOAD_RC!"=="0" (
 ) else (
     rem The share adds the paste link to the shared report, so refresh the Desktop copy.
     if exist "!SCC_SHARE_REPORT!" (
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); if(-not $d){$d=Join-Path $env:USERPROFILE 'Desktop'}; Copy-Item -LiteralPath '!SCC_SHARE_REPORT!' -Destination (Join-Path $d 'report.html') -Force -ErrorAction Stop; Write-Host ('[i] Report copy on Desktop refreshed: ' + (Join-Path $d 'report.html'))"
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Import-Module (Join-Path $env:SCC_DP0 'tools\ReportCopies.psm1'); $null = Publish-SccReportCopies -ReportPath $env:SCC_SHARE_REPORT -DesktopDir ([Environment]::GetFolderPath('Desktop')) } catch { Write-Host ('    [WARN] ' + $_.Exception.Message); exit 1 }"
         if errorlevel 1 echo     [WARN] Could not refresh the Desktop copy of report.html - the run folder has the updated one.
     )
 )
@@ -719,7 +721,7 @@ if "!SCC_SCANNER_ONLY!"=="0" (
 set FINDINGS_JSON=
 echo.
 echo  ============================================================
-echo   ONLINE HALF finished. Run artifacts: !SCC_RUN_ROOT!
+echo   PART 3 (ONLINE) finished. Run artifacts: !SCC_RUN_ROOT!
 echo   Current Online evidence: !SCC_SCAN_ROOT!
 echo   Scanner results are under logs\ inside that attempt folder.
 echo  ============================================================

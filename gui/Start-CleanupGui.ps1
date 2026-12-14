@@ -140,6 +140,7 @@ $script:Finished = $false
 $script:StepRows = @{}
 $script:LogPath = ''
 $script:KeepRows = @()
+$script:ReviewHasInstallers = $false
 $script:CloseLock = $false
 $script:ScanPauseRequested = $false
 $script:ScanWaiting = $false
@@ -283,10 +284,10 @@ function Get-NotInModeReason {
     param([string]$ModeName, $Step)
     $phases = @($Step.Phases)
     switch ($ModeName) {
-        'Offline' { if ($phases -contains 'ONLINE') { return 'needs internet - run the Online half' }; return 'not part of the Offline half' }
-        'Online' { if ($phases -contains 'OFFLINE') { return 'done by the Offline half' }; return 'not part of the Online half' }
+        'Offline' { if ($phases -contains 'ONLINE') { return 'needs internet - run Part 3 (Online)' }; return 'not part of Part 2 (Offline)' }
+        'Online' { if ($phases -contains 'OFFLINE') { return 'done by Part 2 (Offline)' }; return 'not part of Part 3 (Online)' }
         'Detect' { return 'not in Detect only (it changes nothing)' }
-        'Stage' { return 'not in Stage tools (downloads only)' }
+        'Stage' { return 'not in Part 1 (Stage tools, downloads only)' }
         'Full' { return 'only used when continuing an offline run' }
         default { return 'not in this mode' }
     }
@@ -391,21 +392,11 @@ function Update-Stepper {
 }
 
 # ---- dialogs -----------------------------------------------------------------------------------
-function Test-ButtonNeedsWord {
-    # Button specs are hashtables (@{ Text; Value; NeedsWord }); a hashtable's keys are NOT in
-    # .PSObject.Properties, so read the key itself. (Reading PSObject.Properties here once left the
-    # Remove button enabled without the typed word - see -SelfTest.)
-    param($Spec)
-    if ($Spec -is [System.Collections.IDictionary]) { return [bool]$Spec['NeedsWord'] }
-    $p = $Spec.PSObject.Properties['NeedsWord']
-    return ($p -and [bool]$p.Value)
-}
-
 function New-DialogWindow {
     # Builds (does not show) one modal dialog in the window's design tokens. See Show-Dialog.
     param(
         [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
+        $Checks = @(), [switch]$TextInput, [string]$ChecksLabel = ''
     )
     $w = New-Object System.Windows.Window
     $w.Title = $Title; $w.SizeToContent = 'WidthAndHeight'; $w.MaxWidth = 660; $w.ResizeMode = 'NoResize'
@@ -435,7 +426,7 @@ function New-DialogWindow {
         $d.Background = Get-Brush 'SurfaceSunken'; $d.Foreground = Get-Brush 'Foreground'; $d.BorderBrush = Get-Brush 'Border'
         [void]$sp.Children.Add($d)
     }
-    $tag = @{ Checks = @{}; Text = $null; Word = $TypeWord; Gated = @() }
+    $tag = @{ Checks = @{}; Text = $null }
     $checkHost = $sp
     if (@($Checks).Count -gt 0) {
         if ($ChecksLabel) {
@@ -472,15 +463,9 @@ function New-DialogWindow {
             & $apply $null $null
         }
     }
-    if ($TextInput -or $TypeWord) {
-        # The typed-word box says what goes in it, right above it (the message is above the detail list).
-        if ($TypeWord) {
-            $il = New-Object System.Windows.Controls.TextBlock
-            $il.Text = 'Type ' + $TypeWord + ' here to confirm:'; $il.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $il.Foreground = Get-Brush 'Muted'
-            [void]$sp.Children.Add($il)
-        }
+    if ($TextInput) {
         $box = New-Object System.Windows.Controls.TextBox
-        $box.Margin = New-Object System.Windows.Thickness(0, $(if ($TypeWord) { 4 } else { 12 }), 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
+        $box.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0); $box.FontFamily = 'Consolas'; $box.FontSize = 13
         $box.Padding = New-Object System.Windows.Thickness(8, 6, 8, 6)
         $box.Background = Get-Brush 'Surface'; $box.Foreground = Get-Brush 'Foreground'; $box.BorderBrush = Get-Brush 'BorderStrong'
         $box.CaretBrush = Get-Brush 'Foreground'
@@ -492,12 +477,24 @@ function New-DialogWindow {
     foreach ($b in $Buttons) {
         $btn = New-Object System.Windows.Controls.Button
         $btn.Content = $b.Text; $btn.Tag = $b.Value
-        # Neutral buttons everywhere; only an approval that removes something looks like what it does:
-        # the one gated on a typed word (NeedsWord) or one marked Danger (a one-click approval).
-        $needs = ($TypeWord -and (Test-ButtonNeedsWord $b))
         $danger = $(if ($b -is [System.Collections.IDictionary]) { [bool]$b['Danger'] } else { [bool]($b.PSObject.Properties['Danger'] -and $b.Danger) })
-        Set-ButtonStyle $btn $(if ($needs -or $danger) { 'Danger' } else { 'Secondary' })
-        if ($needs) { $btn.IsEnabled = $false; $tag.Gated += $btn }
+        Set-ButtonStyle $btn $(if ($danger) { 'Danger' } else { 'Secondary' })
+        $requiresSelection = $(if ($b -is [System.Collections.IDictionary]) { [bool]$b['RequiresSelection'] } else { [bool]($b.PSObject.Properties['RequiresSelection'] -and $b.RequiresSelection) })
+        if ($requiresSelection) {
+            $actionButton = $btn
+            $choices = $tag.Checks.Values
+            $refresh = {
+                $actionButton.IsEnabled = $false
+                foreach ($choice in $choices) {
+                    if ($choice.IsEnabled -and $choice.IsChecked) { $actionButton.IsEnabled = $true; break }
+                }
+            }.GetNewClosure()
+            foreach ($choice in $choices) {
+                $choice.add_Checked($refresh)
+                $choice.add_Unchecked($refresh)
+            }
+            & $refresh
+        }
         $btn.add_Click({
                 param($s, $e)
                 $dw = [System.Windows.Window]::GetWindow($s)
@@ -508,10 +505,6 @@ function New-DialogWindow {
                 $dw.Close()
             })
         [void]$wp.Children.Add($btn)
-    }
-    if ($TypeWord) {
-        $gated = $tag.Gated; $word = $TypeWord; $boxRef = $tag.Text
-        $boxRef.add_TextChanged({ param($s, $e) foreach ($g in $gated) { $g.IsEnabled = (([string]$boxRef.Text) -ceq $word) } }.GetNewClosure())
     }
     # Everything above the buttons scrolls; the buttons are always the last child of the root.
     $scrollAll = New-Object System.Windows.Controls.ScrollViewer
@@ -532,17 +525,14 @@ function Show-Dialog {
     # sends the engine's REFUSING answer, never yes); otherwise an object with
     #   Value   the Value of the button that was clicked
     #   Checks  the tick boxes as a hashtable
-    #   Text    what was typed, when -TextInput or -TypeWord is used
-    # -TypeWord: the button marked NeedsWord stays disabled until the box holds exactly that word
-    # (case-sensitive), so the approval is the technician's own typing, never a button alone.
+    #   Text    what was typed, when -TextInput is used
     param(
         [string]$Id, [string]$Title, [string]$Message, [string]$Detail = '', $Buttons,
-        $Checks = @(), [switch]$TextInput, [string]$TypeWord = '', [string]$ChecksLabel = ''
+        $Checks = @(), [switch]$TextInput, [string]$ChecksLabel = ''
     )
     if ($script:TestMode) {
         $t = Get-TestAnswer $Id
         if ($null -eq $t) { return $null }
-        if ($TypeWord -and ([string]$t.Text) -cne $TypeWord) { return $null }
         # (PowerShell variables are case-insensitive: do not name this $checks, it would overwrite the -Checks parameter.)
         $ticked = @{}
         foreach ($c in @($Checks)) { $ticked[$c.Key] = [bool]$c.Checked }
@@ -550,7 +540,7 @@ function Show-Dialog {
         return [pscustomobject]@{ Value = [string]$t.Value; Checks = $ticked; Text = $(if ($t.PSObject.Properties['Text']) { [string]$t.Text } else { '' }) }
     }
     $script:DlgValue = $null; $script:DlgChecks = @{}; $script:DlgText = $null
-    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -TypeWord $TypeWord -ChecksLabel $ChecksLabel
+    $w = New-DialogWindow -Title $Title -Message $Message -Detail $Detail -Buttons $Buttons -Checks $Checks -TextInput:$TextInput -ChecksLabel $ChecksLabel
     $script:InDialog = $true
     try { [void]$w.ShowDialog() } finally { $script:InDialog = $false }
     if ($null -eq $script:DlgValue) { return $null }
@@ -645,17 +635,31 @@ function Resolve-Prompt {
             $view = Get-GuiFindingsView -Path $script:Session.FindingsJson
             $fileChecks = @(Get-InstallerFileChecks -View $view)
             $planText = Get-RemovalPlanText -View $view
+            $keepIds = @($script:Session.Answers['KeepIdentifiers'])
+            $filesOnly = $fileChecks.Count -gt 0 -and @($view.Instances | Where-Object { $keepIds -notcontains $_.Identifier }).Count -eq 0
             $msg = @()
-            if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
+            if ($filesOnly) {
+                $title = 'Confirm installer quarantine'
+                $approve = @{ Text = 'Quarantine selected files'; Value = 'ok'; Danger = $true; RequiresSelection = $true }
+                $decline = @{ Text = 'Skip quarantine'; Value = 'skip' }
+                if ($planText) { $msg += 'All listed ScreenConnect instances will be kept.' }
+            } else {
+                $title = 'Confirm removal'
+                $approve = @{ Text = 'Remove'; Value = 'ok'; Danger = $true }
+                $decline = @{ Text = 'Skip removal'; Value = 'cancel' }
+                if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
+            }
             if ($fileChecks.Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
             $msg += 'Files are quarantined, never deleted.'
-            # One click on the red Remove button confirms (owner, 2026-12-08: no typed word here).
-            # Closing the box with the window X still sends the engine's refusing n.
-            $r = Show-Dialog -Id 'RemoveConfirm' -Title 'Confirm removal' `
-                -Message (($msg -join ' ') + "`r`n`r`nClick Remove to confirm.") `
+            $r = Show-Dialog -Id 'RemoveConfirm' -Title $title `
+                -Message (($msg -join ' ') + "`r`n`r`nClick " + $approve.Text + ' to confirm.') `
                 -Detail $planText -Checks $fileChecks -ChecksLabel $(if ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
-                -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-            if ($r -and $r.Value -eq 'ok') {
+                -Buttons @($approve, $decline)
+            if ($filesOnly -and $r -and $r.Value -eq 'skip') {
+                # Record the keep decision without authorizing removal, even if the engine sees different targets.
+                $send = 'n keep'
+            } elseif ($r -and $r.Value -eq 'ok') {
+                if ($filesOnly -and @($fileChecks | Where-Object { $r.Checks[$_.Key] }).Count -eq 0) { break }
                 $send = Get-RemoveConfirmAnswer -Accept $row.Accept -FileChecks $fileChecks -Ticked $r.Checks
                 $script:CloseLock = $true
             }
@@ -678,8 +682,8 @@ function Resolve-Prompt {
                 break
             }
             $r = Show-Dialog -Id 'PersistIndices' -Title 'Persistence cleanup - choose candidates' -Checks $checks `
-                -Message 'Tick the entries to remove. Leave entries unticked to keep them. These are heuristic matches, not malware verdicts. Continue reviews your selection before removal.' `
-                -Buttons @(@{ Text = 'Continue'; Value = 'send' }, @{ Text = 'Remove nothing'; Value = 'skip' })
+                -Message 'Tick the entries to remove. Leave entries unticked to keep them. These are heuristic matches, not malware verdicts. Review your selection before removal.' `
+                -Buttons @(@{ Text = 'Review selection'; Value = 'send'; RequiresSelection = $true }, @{ Text = 'Skip removal'; Value = 'skip' })
             if ($r -and $r.Value -eq 'send') {
                 $selected = @($checks | Where-Object { $r.Checks[$_.Key] })
                 $send = (@($selected | ForEach-Object { $_.Key }) -join ',')
@@ -687,10 +691,13 @@ function Resolve-Prompt {
             }
         }
         'PersistRemove' {
-            $r = Show-Dialog -Id 'PersistRemove' -Title 'Confirm persistence cleanup' -TypeWord 'REMOVE' `
-                -Message ('These exact persistence entries will be backed up and removed.') `
-                -Detail $script:PersistenceSelectionText -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
-            if ($r -and $r.Value -eq 'ok') { $send = $r.Text; $script:CloseLock = $true }
+            $targets = $script:PersistenceSelectionText
+            $script:PersistenceSelectionText = ''
+            if ([string]::IsNullOrWhiteSpace($targets)) { break }
+            $r = Show-Dialog -Id 'PersistRemove' -Title 'Confirm persistence cleanup' `
+                -Message 'These entries will be backed up and removed. Click Remove to confirm.' `
+                -Detail $targets -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Skip removal'; Value = 'cancel' })
+            if ($r -and $r.Value -eq 'ok') { $send = 'REMOVE'; $script:CloseLock = $true }
         }
         default {
             Add-ConsoleNote ('This window has no dialog for the "' + $row.Id + '" question; refusing it.')
@@ -795,8 +802,34 @@ function Show-Findings {
     $head = New-Object System.Windows.Controls.TextBlock
     $head.FontSize = 15; $head.FontWeight = 'SemiBold'; $head.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
     $n = @($view.Instances).Count
-    $head.Text = $(if ($n -eq 0) { 'No ScreenConnect instance was found.' } else { 'ScreenConnect instances found: ' + $n })
+    $manualCount = @($view.ManualReviewInstances).Count
+    $reviewCount = [int]$view.ReviewFindingsCount
+    $head.Text = if ($n -gt 0) {
+        'ScreenConnect instances found: ' + $n
+    } elseif ($manualCount -gt 0 -or $reviewCount -gt 0) {
+        'No standard ScreenConnect instance found, but manual-review findings require attention.'
+    } else {
+        'No ScreenConnect instance was found.'
+    }
     [void]$ui.CardsHost.Children.Add($head)
+    if ($manualCount -gt 0) {
+        $mh = New-Object System.Windows.Controls.TextBlock
+        $mh.Text = 'Renamed ScreenConnect copies (' + $manualCount + ' - automatic removal skips these; remove by hand):'
+        $mh.FontWeight = 'SemiBold'; $mh.TextWrapping = 'Wrap'; $mh.Foreground = Get-Brush 'DangerFg'; $mh.Margin = New-Object System.Windows.Thickness(0, 4, 0, 4)
+        [void]$ui.CardsHost.Children.Add($mh)
+        foreach ($mi in @($view.ManualReviewInstances)) {
+            $mt = New-Object System.Windows.Controls.TextBlock
+            $mt.Text = $mi.Identifier + $(if ($mi.ServiceName) { '  service=' + $mi.ServiceName } else { '' }) + $(if ($mi.Relay) { '  relay=' + $mi.Relay } else { '' }) + $(if ($mi.MainExe) { '  exe=' + $mi.MainExe } else { '' })
+            $mt.TextWrapping = 'Wrap'; $mt.Foreground = Get-Brush 'Muted'; $mt.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            [void]$ui.CardsHost.Children.Add($mt)
+        }
+    }
+    if ($reviewCount -gt 0) {
+        $rfNote = New-Object System.Windows.Controls.TextBlock
+        $rfNote.Text = 'Review-only ScreenConnect findings: ' + $reviewCount + ' (not auto-removed; see the HTML report).'
+        $rfNote.TextWrapping = 'Wrap'; $rfNote.Foreground = Get-Brush 'DangerFg'; $rfNote.Margin = New-Object System.Windows.Thickness(0, 4, 0, 6)
+        [void]$ui.CardsHost.Children.Add($rfNote)
+    }
     if ($Choose -and $n -gt 0) {
         $hint = New-Object System.Windows.Controls.TextBlock
         $hint.TextWrapping = 'Wrap'; $hint.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8); $hint.Foreground = Get-Brush 'Muted'
@@ -844,8 +877,17 @@ function Update-ReviewSummary {
     if (-not $script:KeepRows -or @($script:KeepRows).Count -eq 0) { return }
     $keep = @($script:KeepRows | Where-Object { $_.Keep.IsChecked }).Count
     $rem = @($script:KeepRows).Count - $keep
-    $ui.ReviewSummary.Text = 'Remove ' + $rem + ', keep ' + $keep + '.' + $(if ($rem -eq 0) { ' Nothing will be removed.' } else { ' You will be asked to confirm before anything is removed.' })
-    $ui.BtnReviewContinue.Content = $(if ($rem -eq 0) { 'Continue (remove nothing)' } else { 'Continue to removal' })
+    $summary = 'Remove ' + $rem + ', keep ' + $keep + '. '
+    if ($rem -gt 0) {
+        $ui.ReviewSummary.Text = $summary + 'You will confirm before removal.'
+        $ui.BtnReviewContinue.Content = 'Review removal'
+    } elseif ($script:ReviewHasInstallers) {
+        $ui.ReviewSummary.Text = $summary + 'Choose which installer files to quarantine next.'
+        $ui.BtnReviewContinue.Content = 'Review installer files'
+    } else {
+        $ui.ReviewSummary.Text = $summary + 'Nothing will be removed.'
+        $ui.BtnReviewContinue.Content = 'Skip removal'
+    }
 }
 
 function Show-Panel {
@@ -883,6 +925,7 @@ function Resolve-Ask {
                 Set-GuiAnswer -Session $sess -Ask 'KeepSelection' -Values @{ KeepIdentifiers = @() }
                 return $true
             }
+            $script:ReviewHasInstallers = @($view.InstallerFiles).Count -gt 0
             [void](Show-Findings -Choose)
             $ui.StatusTitle.Text = 'Step ' + $A.StepId + ': ' + $A.Title + ' - choose what to keep'
             $ui.StatusDetail.Text = 'Nothing has been removed. The run waits here for you.'
@@ -908,7 +951,7 @@ function Resolve-Ask {
                 [pscustomobject]@{ Key = 'ScanKvrt'; Text = 'KVRT' + $(if ($kv) { '' } else { '  (not staged - run the Online or Stage step first)' }); Checked = $kv; Enabled = $kv },
                 [pscustomobject]@{ Key = 'ScanEset'; Text = $(if ($offline) { 'ESET Online Scanner (Online mode only)' } else { 'ESET Online Scanner' + $(if ($es) { '' } else { '  (not staged - run the Online or Stage step first)' }) }); Checked = $es; Enabled = $es },
                 [pscustomobject]@{ Key = 'ScanMalwarebytes'; Text = $(if ($offline) { 'Malwarebytes (installation available in Online mode)' } else { 'Malwarebytes (installed through winget, then the official offline installer)' }); Checked = (-not $offline); Enabled = (-not $offline) }) `
-                -Buttons @(@{ Text = 'Start the selected scans'; Value = 'go' }, @{ Text = 'Skip all scans'; Value = 'skip' })
+                -Buttons @(@{ Text = 'Start selected scans'; Value = 'go'; RequiresSelection = $true }, @{ Text = 'Skip all scans'; Value = 'skip' })
             $vals = @{ ScanKvrt = $false; ScanEset = $false; ScanMalwarebytes = $false }
             if ($r -and $r.Value -eq 'go') { foreach ($k in @($vals.Keys)) { $vals[$k] = [bool]$r.Checks[$k] } }
             if (-not ($vals.ScanKvrt -or $vals.ScanEset -or $vals.ScanMalwarebytes)) { Add-ConsoleNote 'No antivirus scans selected. Continuing to persistence review and the remaining steps.' }
@@ -931,7 +974,7 @@ function Resolve-Ask {
             $r = Show-Dialog -Id 'PowerRepair' -Title 'Power-options repair (optional)' -Message 'The repair is opt-in. Managed devices may need administrator approval.' -Checks @(
                 [pscustomobject]@{ Key = 'PowerRepair'; Text = 'Repair missing power options now'; Checked = $false },
                 [pscustomobject]@{ Key = 'ResetGpo'; Text = 'Back up, then reset local Group Policy folders'; Checked = $false; Enabled = $false; DependsOn = 'PowerRepair' }) `
-                -Buttons @(@{ Text = 'Continue'; Value = 'go' })
+                -Buttons @(@{ Text = 'Repair power options'; Value = 'go'; RequiresSelection = $true }, @{ Text = 'Skip'; Value = 'skip' })
             $on = [bool]($r -and $r.Value -eq 'go' -and $r.Checks['PowerRepair'])
             Set-GuiAnswer -Session $sess -Ask 'PowerRepair' -Values @{ PowerRepair = $on; ResetGpo = [bool]($on -and $r.Checks['ResetGpo']) }
             return $true
@@ -982,24 +1025,22 @@ function Start-Run {
     if ($ModeName -eq 'Online') {
         $prior = Find-GuiPriorRun -Session $sess
         if ($prior) {
-            $r = Show-Dialog -Id 'ContinuePrior' -Title 'How should Online use the Offline results?' `
-                -Message ('Continue Offline run: keep its evidence and folder, run selected scanners, check persistence again, and offer antivirus uninstall. Update the combined report. ' + $(if ($share) { 'The updated report is shared at the end.' } else { 'The updated report stays local because sharing is unticked.' }) + "`r`n`r`n" +
-                    'Start separate scans: use a new folder for scanners, persistence and optional antivirus uninstall. Leave Offline results unchanged. No combined report or upload.' + "`r`n`r`n" +
-                    'Neither repeats ScreenConnect detection or removal. You choose the scans; KVRT can run again. Online may download tools. Cancel or close to start nothing.') `
+            $r = Show-Dialog -Id 'ContinuePrior' -Title 'Continue the scan online' `
+                -Message ('A completed Offline scan was found on this PC. Continuing it online is the default thing to do after the first Offline scan: it keeps the Offline evidence and folder, runs your chosen antivirus scanners, checks persistence again, and offers antivirus uninstall. It updates the combined report. ' + $(if ($share) { 'The updated report is shared at the end.' } else { 'The updated report stays local because sharing is unticked.' }) + "`r`n`r`n" +
+                    'ScreenConnect detection and removal are not repeated. You choose the scans; KVRT can run again. Online may download tools. Cancel or close to start nothing.') `
                 -Detail ('Completed Offline run: ' + $prior.RunRoot) -Buttons @(
-                @{ Text = 'Continue Offline run'; Value = 'continue' }, @{ Text = 'Start separate scans'; Value = 'new' }, @{ Text = 'Cancel'; Value = 'cancel' })
-            if (-not $r -or $r.Value -notin @('continue', 'new')) {
+                @{ Text = 'Continue scan'; Value = 'continue' }, @{ Text = 'Cancel'; Value = 'cancel' })
+            if (-not $r -or $r.Value -ne 'continue') {
                 Add-ConsoleNote 'No run started: the Online continuation choice was cancelled.'
                 if ($script:AutoStart) { $win.Close() }
                 return
             }
-            if ($r.Value -eq 'new') { $prior = $null }
         } else {
             # No finished offline-half run on this PC (staging the tools does not make one). The Online
             # half has no removal step, so starting it here used to go straight to the scanners and the
             # cleanup never ran. Ask: clean up first (the one-go sequence START-HERE.bat runs: removal,
             # then the scanners), or scanners only. Closing the box starts nothing.
-            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Offline half) run was found for this PC, so the Online half has nothing to continue. Staging the tools does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and click Remove), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
+            $r = Show-Dialog -Id 'NoPriorRun' -Title 'The cleanup has not run on this PC' -Message ('No finished cleanup (Part 2, Offline) run was found for this PC, so Part 3 (Online) has nothing to continue. Part 1 (Stage tools) does not count as a cleanup.' + "`r`n`r`nClean up first? Detection and removal run first (you choose what to keep and click Remove), then the scanners. " + $(if ($share) { 'The report is shared at the end.' } else { 'The report stays on this PC (sharing is unticked).' })) -Buttons @(
                 @{ Text = 'Clean up first, then scan'; Value = 'full' }, @{ Text = 'Scanners only'; Value = 'scan' })
             if (-not $r) { Add-ConsoleNote 'No run started: the cleanup-or-scanners question was closed.'; if ($script:AutoStart) { $win.Close() }; return }
             if ($r.Value -eq 'full') {
@@ -1173,10 +1214,19 @@ function Complete-Run {
     $resur = @($sess.Results | Where-Object { $_.Status -eq 'Resurrection' }).Count
     $warns = @($sess.Results | Where-Object { $_.Status -eq 'Warn' -or $_.Status -eq 'Failed' }).Count
     $n = 0
-    if ($sess.FindingsJson) { $n = @((Get-GuiFindingsView -Path $sess.FindingsJson).Instances).Count }
+    $manualCount = 0
+    $reviewCount = 0
+    if ($sess.FindingsJson) {
+        $finView = Get-GuiFindingsView -Path $sess.FindingsJson
+        if ($finView -and $finView.Available) {
+            $n = @($finView.Instances).Count
+            $manualCount = @($finView.ManualReviewInstances).Count
+            $reviewCount = [int]$finView.ReviewFindingsCount
+        }
+    }
     $tail = ''
-    if ($sess.Mode -eq 'Detect') { $tail = ' To remove ScreenConnect, start over and choose the Offline half.' }
-    elseif ($sess.Mode -eq 'Offline') { $tail = ' Nothing was downloaded or uploaded. When this PC is online, start the Online half to run the scanners and share the report.' }
+    if ($sess.Mode -eq 'Detect') { $tail = ' To remove ScreenConnect, start over and choose Part 2 (Offline).' }
+    elseif ($sess.Mode -eq 'Offline') { $tail = ' Nothing was downloaded or uploaded. When this PC is online, click Continue online (the default next step after the first Offline scan) or start Part 3 (Online) to run the scanners and share the report.' }
     # Stage tools: name what is missing even when a download step already warned.
     $stageMissing = @()
     if ($sess.Mode -eq 'Stage') {
@@ -1189,18 +1239,23 @@ function Complete-Run {
     } elseif ($resur -gt 0) {
         Show-Banner ('RESURRECTION DETECTED: items that were removed came back. See snapshot_diff.json in the run folder.' + $tail) 'bad'
     } elseif ($stageMissing.Count -gt 0) {
-        Show-Banner ('Staging incomplete. Missing: ' + ($stageMissing -join ', ') + '. Fix the connection and run Stage tools again before taking this folder to the client PC.') 'warn'
+        Show-Banner ('Staging incomplete. Missing: ' + ($stageMissing -join ', ') + '. Fix the connection and run Part 1 (Stage tools) again before taking this folder to the client PC.') 'warn'
     } elseif ((Get-GuiFinalStatus $sess) -ne 0 -or $warns -gt 0) {
         $rc = Get-GuiFinalStatus $sess
         $who = $(if ($warns -eq 1) { '1 step' } elseif ($warns -gt 1) { [string]$warns + ' steps' } else { 'a step' })
         Show-Banner ('Finished, but ' + $who + ' reported a problem' + $(if ($rc -ne 0) { ' (exit code ' + $rc + ')' } else { '' }) + '. Check the marked steps in the list and the console output.' + $tail) 'warn'
+    } elseif ($manualCount -gt 0 -or $reviewCount -gt 0) {
+        $parts = @()
+        if ($manualCount -gt 0) { $parts += ([string]$manualCount + ' renamed ScreenConnect copy(ies) require manual removal') }
+        if ($reviewCount -gt 0) { $parts += ([string]$reviewCount + ' review-only finding(s) require inspection') }
+        Show-Banner ('Finished, but manual action is required: ' + ($parts -join '; ') + '. See the report.' + $tail) 'warn'
     } elseif ($sess.Mode -eq 'Stage') {
-        Show-Banner 'Staging finished. Copy this whole folder to the client PC, then run the Offline half there.' 'ok'
+        Show-Banner 'Staging finished. Copy this whole folder to the client PC, then run Part 2 (Offline) there.' 'ok'
     } else {
         Show-Banner ('Finished. ' + $n + ' ScreenConnect instance(s) were found on this PC.' + $(if ($sess.Mode -eq 'Detect') { ' Nothing was changed.' } else { '' }) + $tail) 'ok'
     }
     $ui.BtnNewRun.Visibility = 'Visible'
-    # After the Offline half: one click to the Online half (it still asks how to use the Offline results).
+    # After the Offline half: one click to the Online half (it still confirms continuing the Offline scan).
     if ($sess.Mode -eq 'Offline' -and -not $sess.Stopped) { $ui.BtnContinueOnline.Visibility = 'Visible' }
     # The restart offer appears under the batch file's three conditions only.
     if ($sess.PowerRepairRan -and $sess.ReportRc -eq 0 -and $sess.ReportOpened -and -not $sess.Stopped) { $ui.BtnRestart.Visibility = 'Visible' }
@@ -1229,6 +1284,7 @@ function Add-SummaryLine {
         [void]$ui.CardsHost.Children.Add($tb)
         $box = New-Object System.Windows.Controls.TextBox
         $box.Text = $Value; $box.IsReadOnly = $true; $box.BorderThickness = New-Object System.Windows.Thickness(0); $box.Background = [System.Windows.Media.Brushes]::Transparent
+        $box.Foreground = Get-Brush 'Foreground'; $box.CaretBrush = Get-Brush 'Foreground'
         [void]$ui.CardsHost.Children.Add($box)
         return
     }
@@ -1309,7 +1365,7 @@ function Show-RunSummary {
             else { Add-SummaryLine 'Report share' ('not shared - ' + $script:ShareSkipped + '. The report and connectwise-report.zip are on this PC only.') 'Muted' }
         }
         elseif ($script:ShareUrl) { Add-SummaryLine 'Report shared - paste link' $script:ShareUrl -Selectable }
-        elseif ($Sess.Phase -eq 'OFFLINE') { Add-SummaryLine 'Report' 'package built on this PC, not uploaded (the Online half shares it)' 'Muted' }
+        elseif ($Sess.Phase -eq 'OFFLINE') { Add-SummaryLine 'Report' 'package built on this PC, not uploaded (Part 3, Online, shares it)' 'Muted' }
         else { Add-SummaryLine 'Report share' 'done (no paste link was printed)' 'Muted' }
     }
 }
@@ -1388,9 +1444,14 @@ function Invoke-Tick {
                 Add-ConsoleNote ('Running step ' + $a.StepId + ' again at the technician''s request.')
                 Add-ConsoleLines @('', ('=== Step ' + $a.StepId + ': ' + $a.Title + ' (again) ==='))
                 $script:PersistenceOutput = ''; $script:PersistenceSelectionText = ''
-                $script:Child = Start-GuiChild -ScriptPath $a.ScriptPath -ArgumentList $a.Args -WorkingDirectory $script:Session.ToolRoot
-                $script:CloseLock = [bool]$a.Destructive
-                return
+                if ($a.StepId -in @('9b', '9o')) { $script:ShareUrl = $null; $script:ShareSkipped = $null }
+                try {
+                    $script:Child = Start-GuiChild -ScriptPath $a.ScriptPath -ArgumentList $a.Args -WorkingDirectory $script:Session.ToolRoot
+                    $script:CloseLock = [bool]$a.Destructive
+                    return
+                } catch {
+                    Add-ConsoleNote ('Could not restart step ' + $a.StepId + ': ' + $_.Exception.Message)
+                }
             }
         }
         $o = Complete-GuiAction -Session $script:Session -Action $a -ExitCode ([int]$u.ExitCode)
@@ -1419,30 +1480,14 @@ function Invoke-Tick {
 # ---- self-test (no window is shown, nothing runs) -------------------------------------------------
 if ($SelfTest) {
     $fails = New-Object System.Collections.ArrayList
-    function Test-Gate([string]$Name, $Win2) {
-        $buttons = @($Win2.Content.Children[$Win2.Content.Children.Count - 1].Children)
-        $approve = $buttons[0]; $other = $buttons[1]; $box = $Win2.Tag.Text
-        if ($approve.IsEnabled) { [void]$fails.Add($Name + ': the approve button is enabled before anything is typed') }
-        if (-not $other.IsEnabled) { [void]$fails.Add($Name + ': the refusing button is disabled') }
-        foreach ($wrong in 'remove', 'REMOVE ', ' REMOVE', 'REMOV', 'Remove') {
-            $box.Text = $wrong
-            if ($approve.IsEnabled) { [void]$fails.Add($Name + ': "' + $wrong + '" enables the approve button') }
-        }
-        $box.Text = 'REMOVE'
-        if (-not $approve.IsEnabled) { [void]$fails.Add($Name + ': typing exactly REMOVE does not enable the approve button') }
-        $box.Text = ''
-        if ($approve.IsEnabled) { [void]$fails.Add($Name + ': clearing the box leaves the approve button enabled') }
-        if ($approve.Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add($Name + ': the approve button is not styled as Danger') }
-    }
     # The ScreenConnect removal confirmation is one click (no typed word): Remove is enabled, red, and there is no text box.
-    $oneClick = New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+    $oneClick = New-DialogWindow -Title 'Confirm removal' -Message 'x' -Detail 'REMOVE a' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Skip removal'; Value = 'cancel' })
     $ocButtons = @($oneClick.Content.Children[$oneClick.Content.Children.Count - 1].Children)
     if (-not $ocButtons[0].IsEnabled -or $null -ne $oneClick.Tag.Text) { [void]$fails.Add('RemoveConfirm: the Remove button needs more than one click') }
     if ($ocButtons[0].Style -ne $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the Remove button is not styled as Danger') }
     if ($ocButtons[1].Style -eq $win.FindResource('Button.Danger')) { [void]$fails.Add('RemoveConfirm: the refusing button is styled as Danger') }
-    Test-Gate 'PersistRemove' (New-DialogWindow -Title 'Confirm persistence cleanup' -Message 'x' -TypeWord 'REMOVE' -Buttons @(@{ Text = 'Remove'; Value = 'ok'; NeedsWord = $true }, @{ Text = 'Do not remove'; Value = 'cancel' }))
     $plain = New-DialogWindow -Title 'Plain' -Message 'x' -Buttons @(@{ Text = 'Continue'; Value = 'go' })
-    if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a dialog without a typed word has its button disabled') }
+    if (-not @($plain.Content.Children[$plain.Content.Children.Count - 1].Children)[0].IsEnabled) { [void]$fails.Add('a plain dialog has its button disabled') }
     # A tall dialog (long detail, many tick boxes) fits the screen: its body scrolls, its buttons stay in sight.
     $tallChecks = @(for ($index = 0; $index -lt 80; $index++) { [pscustomobject]@{ Key = [string]($index + 1); Text = ('Item ' + $index); Checked = $false } })
     $tall = New-DialogWindow -Title 'Tall' -Message 'x' -Detail (@(1..60) -join "`r`n") -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks $tallChecks
@@ -1471,7 +1516,7 @@ if ($SelfTest) {
             -Checks @([pscustomobject]@{ Key = 'InstallerFile1'; Text = 'C:\Users\jdoe\Downloads\ScreenConnect.ClientSetup.exe'; Checked = $true },
                 [pscustomobject]@{ Key = 'InstallerFile2'; Text = 'C:\Users\jdoe\Downloads\invoice.exe'; Checked = $false }) `
             -ChecksLabel 'Installer files in user folders (ticked = quarantine):' `
-            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Do not remove'; Value = 'cancel' })
+            -Buttons @(@{ Text = 'Remove'; Value = 'ok'; Danger = $true }, @{ Text = 'Skip removal'; Value = 'cancel' })
         $content = $dw.Content; $dw.Content = $null
         $frame = New-Object System.Windows.Controls.Border
         foreach ($k in @($dw.Resources.Keys)) { $frame.Resources[$k] = $dw.Resources[$k] }
@@ -1522,7 +1567,7 @@ $ui.BtnNewRun.add_Click({
         Set-PreviewMode (Get-SelectedMode); Update-HeaderButtons; Show-Panel 'Start'
     })
 $ui.BtnContinueOnline.add_Click({
-        # Same reset as Start over, then the Online half. Start-Run asks how to use the Offline results and
+        # Same reset as Start over, then the Online half. Start-Run confirms continuing the Offline scan and
         # says whether the report will be shared; cancelling there lands on the start screen with Online
         # selected, where the share box can be unticked.
         $script:Session = $null; $script:Action = $null; $script:Child = $null; $script:LogPath = ''; $script:Finished = $false

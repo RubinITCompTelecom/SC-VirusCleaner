@@ -131,7 +131,18 @@ function Get-OsCaptionSafe {
 }
 
 function Test-IsServerOs {
-    param([string]$Caption)
+    param(
+        [string]$Caption,
+        [switch]$CheckHostProductType
+    )
+    if ($CheckHostProductType -and $env:OS -eq 'Windows_NT') {
+        try {
+            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+            if ($null -ne $os -and $null -ne $os.ProductType) {
+                return ([int]$os.ProductType -ne 1)
+            }
+        } catch { }
+    }
     return ($Caption -match '(?i)windows\s+server')
 }
 
@@ -411,7 +422,7 @@ if ($env:OS -eq 'Windows_NT') {
 }
 
 # --- 2. OS role check: refuse Server unless -force ---
-if (Test-IsServerOs -Caption $osCaption) {
+if (Test-IsServerOs -Caption $osCaption -CheckHostProductType) {
     if ($Force) {
         Write-StageWarn 'Windows Server detected, continuing because -Force was passed.'
     } else {

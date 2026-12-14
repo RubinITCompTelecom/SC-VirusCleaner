@@ -249,7 +249,7 @@ foreach ($tool in $tools) {
 
     try {
         $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $url -OutFile $zipPath -ErrorAction Stop
+        Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
     } catch {
         $toolStatus = 'FAILED'
         $toolError = "Download failed: $($_.Exception.Message)"

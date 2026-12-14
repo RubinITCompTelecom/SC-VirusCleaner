@@ -223,7 +223,7 @@ try {
 
 Write-Host ''
 Write-Host ' Review only. Nothing was changed, stopped or removed by this step.'
-Write-Host ' Automated cleanup still requires explicit selection plus a typed REMOVE.'
+Write-Host ' Automated cleanup requires selection and confirmation (click Remove in the GUI or type REMOVE in the console).'
 if($WhatIf){ exit 0 }
 if($failures.Count){ exit 1 }
 exit 0

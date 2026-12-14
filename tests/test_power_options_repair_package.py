@@ -25,7 +25,7 @@ class PowerRepairPackageTests(unittest.TestCase):
                     shutil.copyfile(item, source / item.name)
             (source / "tools").mkdir()
             for name in ("Get-ToolPack.ps1", "Get-AVTools.ps1", "Keep-Awake.ps1", "Confirm-OnBattery.ps1",
-                         "Find-OfflineRun.ps1", "Write-PhaseMarker.ps1", "RunRootSecurity.psm1"):
+                         "Find-OfflineRun.ps1", "Write-PhaseMarker.ps1", "RunRootSecurity.psm1", "ReportCopies.psm1"):
                 shutil.copyfile(repo / "tools" / name, source / "tools" / name)
             # The package's top launcher and the window it opens.
             shutil.copytree(repo / "packaging", source / "packaging")

@@ -397,8 +397,22 @@ if ($cleanup -notmatch "'-TranscriptCopyDir', \`$WorkDir") {
 if ($startHereBat -notmatch "GetFolderPath\('Desktop'\)") {
     Add-Failure 'C12' "START-HERE.bat Step 9 does not resolve the current user's Desktop folder for the report copy."
 }
-if ($startHereBat -notmatch '\[i\] Report copy on Desktop') {
-    Add-Failure 'C12' "START-HERE.bat Step 9 does not report the Desktop report copy."
+# The copy itself (readable name, Desktop + C:\RIT-SCC\Reports backup) lives in ONE place,
+# tools\ReportCopies.psm1; no launcher copies report.html on its own.
+$reportCopies = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'tools\ReportCopies.psm1')
+if ($reportCopies -notmatch '\[i\] Report copy on Desktop' -or $reportCopies -notmatch '\[i\] Report backup') {
+    Add-Failure 'C12' "tools\ReportCopies.psm1 does not report the Desktop copy and the backup copy."
+}
+if (([regex]::Matches($startHereBat, 'Publish-SccReportCopies')).Count -ne 2) {
+    Add-Failure 'C12' "START-HERE.bat must publish the report copies through tools\ReportCopies.psm1 in Step 9 and after the Online share."
+}
+if ($cleanup -notmatch 'Publish-SccReportCopies') {
+    Add-Failure 'C12' "sc-cleanup.ps1 Stage 9 does not publish the report copies through tools\ReportCopies.psm1."
+}
+foreach ($src in @($startHereBat, $cleanup, (Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'gui\Gui.Core.psm1')))) {
+    if ($src -match "Copy-Item[^\r\n]*report\.html") {
+        Add-Failure 'C12' "A launcher copies report.html itself; that overwrites the previous run's copy. Use Publish-SccReportCopies."
+    }
 }
 if ($startHereBat -notmatch '\[WARN\] Could not copy report\.html to the current user') {
     Add-Failure 'C12' "START-HERE.bat Step 9 does not fail visibly when the Desktop report copy fails."
