@@ -341,7 +341,7 @@ if ($Scanner -eq 'ESET') {
     if ($infectedStat -gt 0 -and $result.ThreatCount -eq 0) {
         $result.ThreatCount = $infectedStat
         $result.NotParseable = $true
-        $result.Note = "ESET reported $infectedStat infected object(s) in summary statistics, but individual threat lines could not be parsed. Review the ESET log file directly."
+        $result.Error = "ESET reported $infectedStat infected object(s) in summary statistics, but individual threat lines could not be parsed. Review the ESET log file directly."
     }
     return $result
 }
