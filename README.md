@@ -1,6 +1,6 @@
 # SC-VirusCleaner
 
-SC-VirusCleaner removes the remote-control program a tech-support scammer left on your computer, so they can't get back in.
+SC-VirusCleaner is primarily targeted at removing screenconnect but it will detect all remote control tools.
 
 ![The finished SC-VirusCleaner window, with one card for each copy of ScreenConnect it found](docs/images/gui-results.png)
 
