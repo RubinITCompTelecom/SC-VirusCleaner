@@ -58,6 +58,9 @@ $fixture = [ordered]@{
     ComputerName = 'CLIENT-99'
     RunAsUser = 'Bob'
     DeliveryContext = 'malvertising'
+    ScreenConnect = @{
+        ReviewFindings = @(@{ Kind = 'ClickOnceRegistry'; Path = 'HKU:\PrivateClickOnceUser\ScreenConnect.Client' })
+    }
     Instances = @(
         [ordered]@{
             Identifier = 'ABCDEF123456'
@@ -248,6 +251,15 @@ try {
     $configRc = $LASTEXITCODE
     Check 'saved URL beside the uploader works without an explicit URL' ($configRc -eq 0 -and $configOutput.Contains('MICROBIN UPLOAD: ' + $configUrl + '/upload/pig-dog-cat')) $configOutput
     Check 'saved URL sends exactly one request' ((Read-MicroBinLog $srvConfig.Log).Count -eq 1) $configOutput
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $package = [IO.Compression.ZipFile]::OpenRead((Join-Path $workDir 'connectwise-report.zip'))
+    try {
+        foreach ($entry in $package.Entries) {
+            $reader = [IO.StreamReader]::new($entry.Open())
+            try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            Check ('ClickOnce registry data excluded from ' + $entry.Name) ($contents -notmatch 'ClickOnceRegistry|PrivateClickOnceUser') $entry.Name
+        }
+    } finally { $package.Dispose() }
     Remove-Item -LiteralPath $configPath
     $missingConfigOutput = (& $psHost @configArgs 2>&1) -join "`n"
     Check 'missing saved URL skips sharing without an error' ($LASTEXITCODE -eq 0 -and $missingConfigOutput.Contains('skipped; no MicroBin server URL')) $missingConfigOutput
@@ -285,6 +297,7 @@ try {
         try { $bodyJson = $bodyText | ConvertFrom-Json } catch { }
         Check 'paste content is valid sanitized report JSON' ($null -ne $bodyJson -and [int]$bodyJson.SchemaVersion -eq 2) $bodyText
         Check 'paste has an anonymous PC id instead of the computer name' ($null -ne $bodyJson -and [string]$bodyJson.ComputerName -match '^PC-[0-9a-f]{10}$' -and $bodyText -notmatch 'CLIENT-99') $bodyText
+        Check 'ClickOnce registry data stays out of MicroBin' ($bodyText -notmatch 'ClickOnceRegistry|PrivateClickOnceUser') $bodyText
         Check 'paste has no local network address or port' ($bodyText -notmatch 'LocalAddress|LocalPort|192\.168\.77\.5') $bodyText
         Check 'paste keeps the scammer-side remote address' ($bodyText -match '203\.0\.113\.9') $bodyText
         Check 'paste carries the operator incident context' ($null -ne $bodyJson -and [string]$bodyJson.IncidentContext.Authorization -eq 'Authorized' -and [string]$bodyJson.IncidentContext.Delivery -eq 'Other: SMS lure') $bodyText

@@ -1480,7 +1480,7 @@ $qsUnverified = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action'
 # Installer files, review-only, campaign, other tools, scanners, diff.
 $qsInstallerLeft = @($scInstallerFiles | Where-Object { $p = [string](Get-Prop $_ 'Path'); $p -and $qsLeftPaths.ContainsKey($p.ToLowerInvariant()) })
 $qsReviewFiles = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('Installer','BinaryMetadata','SupportClient') })
-$qsReviewRegistry = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('RegistryService','UninstallMetadata','InstallerDatabase') -or (Get-Prop $_ 'Source') -eq 'RunKey' })
+$qsReviewRegistry = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('RegistryService','UninstallMetadata','InstallerDatabase','SafeBootKey','ClickOnceRegistry') -or (Get-Prop $_ 'Source') -eq 'RunKey' })
 $qsOtherReviewCount = $scReviewFindings.Count - $qsReviewFiles.Count - $qsReviewRegistry.Count
 $qsReviewPaths = @($scReviewFindings | ForEach-Object { $p = [string](Get-Prop $_ 'Path'); if (-not $p) { $p = [string](Get-Prop $_ 'Identity') }; $r = [string](Get-Prop $_ 'Reason'); $p + $(if ($r) { ' (' + $r + ')' } else { '' }) })
 $qsCampaignHigh = @()

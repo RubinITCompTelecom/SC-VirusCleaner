@@ -2911,6 +2911,74 @@ function Find-ScInstallerDatabase {
     return [PSCustomObject]@{ Findings = @($records.Values); Coverage = $coverage }
 }
 
+function Find-ScLeftoverRegistration {
+    # Registry names only. Do not load hives or use service names as paths or wildcards.
+    # https://learn.microsoft.com/en-us/previous-versions/windows/desktop/bcd/bcdlibrary-safeboot
+    # https://github.com/jpann/ClickOnceCacheClear (per-user ClickOnce key traversal)
+    param($Instances, $Historical, $Profiles, [int]$BudgetSeconds = 6, [int]$MaxEntriesPerRoot = 2000, [int]$MaxFindings = 200)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $names = @{}
+    foreach ($record in (@($Instances) + @($Historical))) {
+        if ($record.ServiceName) { $names[[string]$record.ServiceName] = $true }
+    }
+    $roots = [ordered]@{}
+    foreach ($mode in 'Minimal','Network') { $roots["HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\$mode"] = 'SafeBootKey' }
+    $unloaded = 0
+    foreach ($profile in $Profiles) {
+        if (-not $profile.Loaded) { $unloaded++; continue }
+        $roots[$profile.HiveRoot + '\Software\Classes\Software\Microsoft\Windows\CurrentVersion\Deployment\SideBySide\2.0'] = 'ClickOnceRegistry'
+    }
+    $findings = New-Object System.Collections.ArrayList
+    $read = $available = $failed = 0
+    $truncated = $false
+    foreach ($root in $roots.Keys) {
+        if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+        $kind = $roots[$root]
+        $clickOnce = $kind -eq 'ClickOnceRegistry'
+        $count = 0
+        try {
+            Get-ChildItem -LiteralPath $root -Recurse:$clickOnce -ErrorAction Stop |
+                Select-Object -First ($MaxEntriesPerRoot + 1) | ForEach-Object {
+                    if (++$count -gt $MaxEntriesPerRoot -or $timer.Elapsed.TotalSeconds -ge $BudgetSeconds) {
+                        $truncated = $true
+                        throw 'Registry scan limit reached'
+                    }
+                    $read++
+                    $name = [string]$_.PSChildName
+                    if ($clickOnce) {
+                        if ($name -notmatch 'ScreenConnect') { return }
+                        $reason = 'ClickOnce deployment key references ScreenConnect'
+                    } else {
+                        if (-not $names.ContainsKey($name)) { return }
+                        $reason = 'SafeBoot registration matches a current or historical ScreenConnect service name'
+                    }
+                    if ($findings.Count -ge $MaxFindings) { $truncated = $true; throw 'Registry finding limit reached' }
+                    [void]$findings.Add([PSCustomObject]@{
+                        Kind = $kind; Source = 'Registry'; Identity = $name; Path = $_.PSPath
+                        MatchedBy = @($name); Reason = $reason
+                    })
+                }
+            $available++
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            # A loaded hive need not have any ClickOnce deployments.
+            if ($clickOnce) { $available++ } else { $failed++ }
+        } catch {
+            if ($truncated) { break }
+            $failed++
+        }
+    }
+    $notes = @()
+    if ($failed) { $notes += "$failed unreadable registry roots" }
+    if ($unloaded) { $notes += "$unloaded unloaded user hives" }
+    if (-not @($Profiles).Count) { $notes += 'No user profiles available for ClickOnce review' }
+    $coverage = [PSCustomObject]@{
+        Collector = 'LeftoverRegistration'; Limit = $MaxFindings; EventsRead = $read; Truncated = $truncated
+        Status = if ($truncated) { 'Partial' } elseif (-not ($available -or $read)) { 'Unavailable' } elseif ($notes.Count) { 'Partial' } else { 'Complete' }
+        Error = $notes -join '; '
+    }
+    return [PSCustomObject]@{ Findings = @($findings.ToArray()); Coverage = $coverage }
+}
+
 function Find-ScPersistenceAndUninstallReview {
     <#
         Extends generic ScreenConnect and launch-string matching across
@@ -3467,6 +3535,14 @@ try {
             [void]$scanCoverage.Add($registryResult.Coverage)
         } catch {
             [void]$scanCoverage.Add([PSCustomObject]@{ Collector = 'InstallerDatabase'; Status = 'Failed'; Error = $_.Exception.Message })
+        }
+
+        try {
+            $registryResult = Find-ScLeftoverRegistration -Instances $scResult.Instances -Historical $scResult.Historical -Profiles $script:UserProfileCache
+            foreach ($finding in $registryResult.Findings) { [void]$reviewFindings.Add($finding) }
+            [void]$scanCoverage.Add($registryResult.Coverage)
+        } catch {
+            [void]$scanCoverage.Add([PSCustomObject]@{ Collector = 'LeftoverRegistration'; Status = 'Failed'; Error = $_.Exception.Message })
         }
 
         try {
