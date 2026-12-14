@@ -416,6 +416,9 @@ function New-SafeReport {
         }
         TargetsSelected = @((Get-ArrayValue (Get-Field $Data 'TargetsSelected')) | ForEach-Object { Convert-ReportScalar $_ })
         EventLogError   = Convert-ReportScalar (Get-Field $Data 'EventLogError')
+        # Strict allow-list: local-only review sections (including ProcessLineage,
+        # which can contain user names, paths, and command lines) are never copied
+        # into either the ConnectWise package or the MicroBin shared paste.
         ScreenConnect   = [ordered]@{
             Instances   = @($instances)
             InstallerFiles = @(foreach ($installer in @(Get-ArrayValue (Get-Field $screen 'InstallerFiles'))) {

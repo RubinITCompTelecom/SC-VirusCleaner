@@ -258,6 +258,7 @@ $scRawFiles     = @()
 $scInstallerFiles = @()
 $scReviewFindings = @()
 $scActivityEvents = @()
+$scProcessLineage = @()
 $scScanCoverage   = @()
 if ($null -ne $scResult) {
     $scInstances   = @(Get-Items (Get-Prop $scResult 'Instances'))
@@ -267,6 +268,7 @@ if ($null -ne $scResult) {
     $scInstallerFiles = @(Get-Items (Get-Prop $scResult 'InstallerFiles'))
     $scReviewFindings = @(Get-Items (Get-Prop $scResult 'ReviewFindings'))
     $scActivityEvents = @(Get-Items (Get-Prop $scResult 'ActivityEvents'))
+    $scProcessLineage = @(Get-Items (Get-Prop $scResult 'ProcessLineage'))
     $scScanCoverage   = @(Get-Items (Get-Prop $scResult 'ScanCoverage'))
 }
 
@@ -783,6 +785,43 @@ if ($scActivityEvents.Count -gt 0) {
 <table class="data-table">
   <thead><tr><th>Time (UTC)</th><th>Log</th><th>Event ID</th><th>Activity</th><th>Detail</th></tr></thead>
   <tbody>$aeRows</tbody>
+</table>
+</div>
+</section>
+"@
+}
+
+if ($scProcessLineage.Count -gt 0) {
+    $plRows = ''
+    foreach ($pl in $scProcessLineage) {
+        $depthVal = Get-Prop $pl 'Depth'
+        $levelLabel = if ($null -ne $depthVal -and [string]$depthVal -ne '') { 'L' + [string]$depthVal } else { '-' }
+        $isShellVal = Get-Prop $pl 'IsShellOrScriptHost'
+        $flagCell = if ($isShellVal -eq $true -or [string]$isShellVal -eq 'True') {
+            "<span class='badge badge-medium'>Shell / script host</span>"
+        } else {
+            '-'
+        }
+        $procName = [string](Get-Prop $pl 'Name')
+        $procId   = Get-Prop $pl 'ProcessId'
+        $procCell = if ($procId) { (Fmt $procName) + " <span class='muted'>(PID $(Fmt $procId))</span>" } else { Fmt $procName }
+
+        $parentName = [string](Get-Prop $pl 'ParentName')
+        $parentId   = Get-Prop $pl 'ParentProcessId'
+        $instKey    = [string](Get-Prop $pl 'InstanceKey')
+        $parentCell = if ($parentId) { (Fmt $parentName) + " <span class='muted'>(PID $(Fmt $parentId))</span>" } else { Fmt $parentName }
+        if ($instKey) { $parentCell += "<br><span class='muted'>Instance: $(Fmt $instKey)</span>" }
+
+        $plRows += "<tr><td>$(Fmt $levelLabel)</td><td>$flagCell</td><td class='mono'>$procCell</td><td class='mono'>$parentCell</td><td>$(Fmt (Get-Prop $pl 'StartedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $pl 'CommandLine'))</td><td class='mono'>$(Fmt (Get-Prop $pl 'ExecutablePath'))</td></tr>`n"
+    }
+    $scSectionHtml += @"
+<section id='screenconnect-lineage'><h2>What was done through it</h2>
+<h3>Running child processes ($($scProcessLineage.Count))</h3>
+<p class='muted'>Point-in-time view of child processes (up to 3 levels deep) running under matched ScreenConnect processes when this scan ran. Commands that finished before the scan are not shown here. Local report only - excluded from shared copies.</p>
+<div class="table-scroll">
+<table class="data-table">
+  <thead><tr><th>Level</th><th>Flag</th><th>Process</th><th>Parent / Instance</th><th>Started (UTC)</th><th>Command line</th><th>Path</th></tr></thead>
+  <tbody>$plRows</tbody>
 </table>
 </div>
 </section>
@@ -1554,6 +1593,11 @@ if ($null -ne $scResult) {
     if ($qsReviewFiles.Count) { $qsFound += ('<li>Files that look like ScreenConnect and need a manual check: <strong>' + $qsReviewFiles.Count + '</strong></li>') }
     if ($qsReviewRegistry.Count) { $qsFound += ('<li>Registry records to review: <strong>' + $qsReviewRegistry.Count + '</strong></li>') }
     if ($qsOtherReviewCount) { $qsFound += ('<li>Other findings to review: <strong>' + $qsOtherReviewCount + '</strong></li>') }
+    if ($scProcessLineage.Count -gt 0) {
+        $qsShellCount = @($scProcessLineage | Where-Object { (Get-Prop $_ 'IsShellOrScriptHost') -eq $true -or [string](Get-Prop $_ 'IsShellOrScriptHost') -eq 'True' }).Count
+        $qsShellNote = if ($qsShellCount -gt 0) { ' (' + $qsShellCount + ' shell/script host)' } else { '' }
+        $qsFound += ('<li>Running child processes under ScreenConnect at scan time (point-in-time): <strong>' + $scProcessLineage.Count + '</strong>' + $qsShellNote + '</li>')
+    }
     if ($scHistorical.Count -gt 0) { $qsFound += ('<li>Installed in the past, gone now: ' + $scHistorical.Count + ' install event(s)</li>') }
 }
 if ($qsCampaignHigh.Count -gt 0) { $qsFound += ('<li>Known attack campaign traces: <strong>' + $qsCampaignHigh.Count + '</strong></li>') }

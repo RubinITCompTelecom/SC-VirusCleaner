@@ -3347,6 +3347,300 @@ function Get-ScAdditionalActivityEvents {
     return [PSCustomObject]@{ Events = @($events.ToArray()); Coverage = @($coverage.ToArray()) }
 }
 
+function Get-ScProcessLineage {
+    <#
+        Review-only collector: walks running child processes up to MaxDepth
+        (default 3) levels deep from every matched ScreenConnect instance PID.
+        Guards against PID reuse by requiring each child's CreationDate to be
+        strictly later than its parent's. Includes dfsvc.exe as a root ONLY when
+        a ClickOnce ScreenConnect artifact was found, so unrelated ClickOnce
+        apps do not appear. Flags shells and script hosts without hiding any
+        other child process. Output is a point-in-time snapshot and stays local.
+    #>
+    param(
+        $Processes,
+        $Instances = @(),
+        $ReviewFindings = @(),
+        [switch]$IncludeDfsvc,
+        [int]$MaxDepth = 3,
+        [int]$MaxFindings = 200,
+        [int]$BudgetSeconds = 30
+    )
+
+    function Get-PlProp {
+        param($Obj, [string]$Name)
+        if ($null -eq $Obj) { return $null }
+        if ($Obj -is [System.Collections.IDictionary]) {
+            if ($Obj.Contains($Name)) { return $Obj[$Name] }
+            return $null
+        }
+        $prop = $Obj.PSObject.Properties[$Name]
+        if ($null -ne $prop) { return $prop.Value }
+        return $null
+    }
+
+    function ConvertTo-PlUtc {
+        param($Value)
+        if ($null -eq $Value) { return $null }
+        if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+        $text = [string]$Value
+        if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+        $dto = [System.DateTimeOffset]::MinValue
+        if ([System.DateTimeOffset]::TryParse($text, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dto)) {
+            return $dto.UtcDateTime
+        }
+        $dt = [datetime]::MinValue
+        if ([datetime]::TryParse($text, [System.Globalization.CultureInfo]::InvariantCulture, ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal), [ref]$dt)) {
+            return $dt.ToUniversalTime()
+        }
+        return $null
+    }
+
+    function Test-PlShellOrScriptHost {
+        param([string]$Name, [string]$ExecutablePath)
+        $shellSet = @(
+            'cmd.exe', 'powershell.exe', 'pwsh.exe', 'powershell_ise.exe',
+            'wscript.exe', 'cscript.exe', 'mshta.exe', 'bash.exe', 'wsl.exe', 'sh.exe'
+        )
+        $candidates = New-Object System.Collections.ArrayList
+        if (-not [string]::IsNullOrWhiteSpace($Name)) { [void]$candidates.Add($Name.Trim()) }
+        if (-not [string]::IsNullOrWhiteSpace($ExecutablePath)) {
+            try {
+                $leaf = [System.IO.Path]::GetFileName($ExecutablePath.Trim())
+                if ($leaf) { [void]$candidates.Add($leaf) }
+            } catch { }
+        }
+        foreach ($cand in $candidates) {
+            $lower = $cand.ToLowerInvariant()
+            if ($shellSet -contains $lower) { return $true }
+            if (-not $lower.EndsWith('.exe') -and ($shellSet -contains ($lower + '.exe'))) { return $true }
+        }
+        return $false
+    }
+
+    $procList = @($Processes | Where-Object { $null -ne $_ })
+    if ($procList.Count -eq 0) {
+        $unavailCov = [PSCustomObject]@{
+            Collector          = 'ProcessLineage'
+            Status             = 'Unavailable'
+            Limit              = $MaxFindings
+            EventsRead         = 0
+            OldestEventReadUtc = $null
+            NewestEventReadUtc = $null
+            Truncated          = $false
+            Error              = 'Process list unavailable (no running processes provided)'
+        }
+        return [PSCustomObject]@{ Findings = @(); Coverage = $unavailCov }
+    }
+
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $findings = New-Object System.Collections.ArrayList
+    $truncated = $false
+
+    $procByPid = @{}
+    $procStartByPid = @{}
+    $childrenByParent = @{}
+
+    foreach ($p in $procList) {
+        $rawPid = Get-PlProp $p 'ProcessId'
+        if ($null -eq $rawPid) { continue }
+        $pidInt = 0
+        try { $pidInt = [int]$rawPid } catch { continue }
+        if ($pidInt -le 0) { continue }
+        $procByPid[$pidInt] = $p
+        $procStartByPid[$pidInt] = ConvertTo-PlUtc (Get-PlProp $p 'CreationDate')
+
+        $rawPpid = Get-PlProp $p 'ParentProcessId'
+        if ($null -eq $rawPpid) { continue }
+        $ppidInt = 0
+        try { $ppidInt = [int]$rawPpid } catch { continue }
+        if ($ppidInt -le 0 -or $ppidInt -eq $pidInt) { continue }
+        if (-not $childrenByParent.ContainsKey($ppidInt)) {
+            $childrenByParent[$ppidInt] = New-Object System.Collections.ArrayList
+        }
+        [void]$childrenByParent[$ppidInt].Add($p)
+    }
+
+    # Gate dfsvc.exe strictly on confirmed ClickOnce ScreenConnect evidence.
+    $hasClickOnce = [bool]$IncludeDfsvc
+    if (-not $hasClickOnce) {
+        foreach ($rf in @($ReviewFindings)) {
+            if ($null -eq $rf) { continue }
+            $rfKind   = [string](Get-PlProp $rf 'Kind')
+            $rfSource = [string](Get-PlProp $rf 'Source')
+            $rfReason = [string](Get-PlProp $rf 'Reason')
+            $rfMatch  = (@(Get-PlProp $rf 'MatchedBy') -join ' ')
+            if ($rfSource -ieq 'ClickOnce' -or $rfKind -ieq 'ClickOnceRegistry' -or
+                $rfReason -match '(?i)ClickOnce' -or $rfMatch -match '(?i)ClickOnce') {
+                $hasClickOnce = $true
+                break
+            }
+        }
+    }
+    if (-not $hasClickOnce) {
+        foreach ($inst in @($Instances)) {
+            if ($null -eq $inst) { continue }
+            $paths = New-Object System.Collections.ArrayList
+            $d = [string](Get-PlProp $inst 'InstallDir'); if ($d) { [void]$paths.Add($d) }
+            $e = [string](Get-PlProp $inst 'MainExe'); if ($e) { [void]$paths.Add($e) }
+            foreach ($ip in @(Get-PlProp $inst 'Processes')) {
+                $pe = [string](Get-PlProp $ip 'ExecutablePath')
+                if ($pe) { [void]$paths.Add($pe) }
+            }
+            foreach ($pt in $paths) {
+                if ($pt -match '(?i)\\Apps\\2\.0\\') { $hasClickOnce = $true; break }
+            }
+            if ($hasClickOnce) { break }
+        }
+    }
+
+    $roots = New-Object System.Collections.ArrayList
+    $rootPidSet = @{}
+
+    foreach ($inst in @($Instances)) {
+        if ($null -eq $inst) { continue }
+        $instId  = Get-PlProp $inst 'Identifier'
+        $instKey = if ($instId) { [string]$instId } else { [string](Get-PlProp $inst 'Key') }
+        foreach ($ip in @(Get-PlProp $inst 'Processes')) {
+            if ($null -eq $ip) { continue }
+            $rawPid = Get-PlProp $ip 'ProcessId'
+            if ($null -eq $rawPid) { continue }
+            $pidInt = 0
+            try { $pidInt = [int]$rawPid } catch { continue }
+            if ($pidInt -le 0 -or $rootPidSet.ContainsKey($pidInt)) { continue }
+            $liveProc = if ($procByPid.ContainsKey($pidInt)) { $procByPid[$pidInt] } else { $null }
+            $rootStart = if ($procStartByPid.ContainsKey($pidInt) -and $null -ne $procStartByPid[$pidInt]) {
+                $procStartByPid[$pidInt]
+            } else {
+                ConvertTo-PlUtc (Get-PlProp $ip 'StartedUtc')
+            }
+            $rootName = if ($liveProc -and (Get-PlProp $liveProc 'Name')) {
+                [string](Get-PlProp $liveProc 'Name')
+            } else {
+                [string](Get-PlProp $ip 'Name')
+            }
+            $rootPidSet[$pidInt] = $true
+            [void]$roots.Add([PSCustomObject]@{
+                InstanceKey        = $instKey
+                InstanceIdentifier = if ($instId) { [string]$instId } else { $null }
+                Source             = 'Instance'
+                ProcessId          = $pidInt
+                Name               = $rootName
+                StartUtc           = $rootStart
+            })
+        }
+    }
+
+    if ($hasClickOnce) {
+        foreach ($p in $procList) {
+            $pName = [string](Get-PlProp $p 'Name')
+            $pExe  = [string](Get-PlProp $p 'ExecutablePath')
+            $leaf  = ''
+            if ($pExe) { try { $leaf = [System.IO.Path]::GetFileName($pExe) } catch { $leaf = '' } }
+            if ($pName -ine 'dfsvc.exe' -and $leaf -ine 'dfsvc.exe') { continue }
+            $rawPid = Get-PlProp $p 'ProcessId'
+            if ($null -eq $rawPid) { continue }
+            $pidInt = 0
+            try { $pidInt = [int]$rawPid } catch { continue }
+            if ($pidInt -le 0 -or $rootPidSet.ContainsKey($pidInt)) { continue }
+            $rootPidSet[$pidInt] = $true
+            [void]$roots.Add([PSCustomObject]@{
+                InstanceKey        = 'clickonce:dfsvc'
+                InstanceIdentifier = $null
+                Source             = 'ClickOnceHost'
+                ProcessId          = $pidInt
+                Name               = if ($pName) { $pName } else { 'dfsvc.exe' }
+                StartUtc           = if ($procStartByPid.ContainsKey($pidInt)) { $procStartByPid[$pidInt] } else { $null }
+            })
+        }
+    }
+
+    $emittedPids = @{}
+    foreach ($root in $roots) {
+        if ($BudgetSeconds -le 0 -or $sw.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+        if ($null -eq $root.StartUtc) { continue }
+
+        $queue = New-Object System.Collections.Queue
+        $queue.Enqueue([PSCustomObject]@{
+            ProcessId = $root.ProcessId
+            Name      = $root.Name
+            StartUtc  = $root.StartUtc
+            Depth     = 0
+        })
+
+        while ($queue.Count -gt 0) {
+            if ($sw.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+            $cur = $queue.Dequeue()
+            if ($cur.Depth -ge $MaxDepth) { continue }
+            if (-not $childrenByParent.ContainsKey($cur.ProcessId)) { continue }
+
+            $orderedChildren = @($childrenByParent[$cur.ProcessId] | Sort-Object -Property @(
+                @{ Expression = { $u = $procStartByPid[[int](Get-PlProp $_ 'ProcessId')]; if ($null -ne $u) { $u.Ticks } else { [int64]::MaxValue } } },
+                @{ Expression = { [int](Get-PlProp $_ 'ProcessId') } }
+            ))
+
+            foreach ($child in $orderedChildren) {
+                if ($sw.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+                $childPid = [int](Get-PlProp $child 'ProcessId')
+                if ($rootPidSet.ContainsKey($childPid) -or $emittedPids.ContainsKey($childPid)) { continue }
+                $childStart = if ($procStartByPid.ContainsKey($childPid)) { $procStartByPid[$childPid] } else { $null }
+                # PID reuse guard: child must have a known start time strictly later than its parent.
+                if ($null -eq $childStart -or $null -eq $cur.StartUtc -or $childStart -le $cur.StartUtc) { continue }
+
+                if ($findings.Count -ge $MaxFindings) { $truncated = $true; break }
+
+                $emittedPids[$childPid] = $true
+                $nextDepth = $cur.Depth + 1
+                $childName = [string](Get-PlProp $child 'Name')
+                $childExe  = Get-PlProp $child 'ExecutablePath'
+                $childCmd  = Get-PlProp $child 'CommandLine'
+                $isShell   = Test-PlShellOrScriptHost -Name $childName -ExecutablePath ([string]$childExe)
+
+                [void]$findings.Add([PSCustomObject]@{
+                    InstanceKey         = $root.InstanceKey
+                    InstanceIdentifier  = $root.InstanceIdentifier
+                    RootProcessId       = [int]$root.ProcessId
+                    RootProcessName     = [string]$root.Name
+                    RootSource          = [string]$root.Source
+                    ProcessId           = $childPid
+                    ParentProcessId     = [int]$cur.ProcessId
+                    ParentName          = [string]$cur.Name
+                    Depth               = [int]$nextDepth
+                    Name                = $childName
+                    ExecutablePath      = if ($null -ne $childExe -and [string]$childExe -ne '') { [string]$childExe } else { $null }
+                    CommandLine         = if ($null -ne $childCmd) { [string]$childCmd } else { $null }
+                    StartedUtc          = $childStart.ToString('yyyy-MM-dd HH:mm:ss')
+                    IsShellOrScriptHost = [bool]$isShell
+                })
+
+                if ($nextDepth -lt $MaxDepth) {
+                    $queue.Enqueue([PSCustomObject]@{
+                        ProcessId = $childPid
+                        Name      = $childName
+                        StartUtc  = $childStart
+                        Depth     = $nextDepth
+                    })
+                }
+            }
+            if ($truncated) { break }
+        }
+        if ($truncated) { break }
+    }
+
+    $sw.Stop()
+    $cov = [PSCustomObject]@{
+        Collector          = 'ProcessLineage'
+        Status             = if ($truncated) { 'Partial' } else { 'Complete' }
+        Limit              = $MaxFindings
+        EventsRead         = $procList.Count
+        OldestEventReadUtc = $null
+        NewestEventReadUtc = $null
+        Truncated          = $truncated
+        Error              = $null
+    }
+    return [PSCustomObject]@{ Findings = @($findings.ToArray()); Coverage = $cov }
+}
+
 # ===========================================================================
 # MAIN
 # ===========================================================================
@@ -3629,9 +3923,30 @@ try {
             Write-Log "  ! Additional event log scan failed: $($_.Exception.Message)" "Yellow"
         }
 
+        $processLineage = New-Object System.Collections.ArrayList
+        try {
+            $linRes = Get-ScProcessLineage -Processes $processes -Instances $scResult.Instances -ReviewFindings @($reviewFindings.ToArray())
+            foreach ($pl in @($linRes.Findings)) { [void]$processLineage.Add($pl) }
+            if ($linRes.Coverage) { [void]$scanCoverage.Add($linRes.Coverage) }
+            Write-Log ("  running child processes:      {0}" -f @($linRes.Findings).Count) "Gray"
+        } catch {
+            Write-Log "  ! Process lineage scan failed: $($_.Exception.Message)" "Yellow"
+            [void]$scanCoverage.Add([PSCustomObject]@{
+                Collector          = 'ProcessLineage'
+                Status             = 'Failed'
+                Limit              = 200
+                EventsRead         = 0
+                OldestEventReadUtc = $null
+                NewestEventReadUtc = $null
+                Truncated          = $false
+                Error              = $_.Exception.Message
+            })
+        }
+
         $sortedActivity = @($activityEvents.ToArray() | Sort-Object -Property TimeUtc -Descending)
         $scResult | Add-Member -NotePropertyName ReviewFindings -NotePropertyValue @($reviewFindings.ToArray()) -Force
         $scResult | Add-Member -NotePropertyName ActivityEvents -NotePropertyValue $sortedActivity -Force
+        $scResult | Add-Member -NotePropertyName ProcessLineage -NotePropertyValue @($processLineage.ToArray()) -Force
         $scResult | Add-Member -NotePropertyName ScanCoverage   -NotePropertyValue @($scanCoverage.ToArray())   -Force
     }
 
@@ -3773,6 +4088,23 @@ try {
                 $line = "  {0}  [{1}/{2}] {3}: {4}" -f $ae.TimeUtc, $ae.LogName, $ae.EventId, $ae.Activity, $ae.Detail
                 Write-Host $line -ForegroundColor Gray
                 [void]$script:LogLines.Add($line)
+            }
+        }
+
+        if ($scResult.PSObject.Properties['ProcessLineage'] -and @($scResult.ProcessLineage).Count -gt 0) {
+            Write-Section ("ScreenConnect child processes (point-in-time snapshot, {0})" -f @($scResult.ProcessLineage).Count)
+            foreach ($pl in @($scResult.ProcessLineage | Select-Object -First 30)) {
+                $flag = if ($pl.IsShellOrScriptHost) { ' [SHELL/SCRIPT]' } else { '' }
+                $line = "  [L{0}] PID {1} (parent {2} {3}) {4}{5}  started {6} UTC" -f $pl.Depth, $pl.ProcessId, $pl.ParentProcessId, $pl.ParentName, $pl.Name, $flag, $pl.StartedUtc
+                Write-Host $line -ForegroundColor $(if ($pl.IsShellOrScriptHost) { 'Yellow' } else { 'Gray' })
+                [void]$script:LogLines.Add($line)
+                if ($pl.CommandLine) {
+                    $cl = [string]$pl.CommandLine
+                    if ($cl.Length -gt 300) { $cl = $cl.Substring(0, 300) + '...' }
+                    $line = "      " + $cl
+                    Write-Host $line -ForegroundColor Gray
+                    [void]$script:LogLines.Add($line)
+                }
             }
         }
 
