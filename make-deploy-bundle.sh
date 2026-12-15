@@ -64,6 +64,8 @@ cp "$SRC/tools/Write-PhaseMarker.ps1" "$D/tools/"
 cp "$SRC/tools/RunRootSecurity.psm1" "$D/tools/"
 # Names the Desktop copy of a report and keeps the backup copy in C:\RIT-SCC\Reports.
 cp "$SRC/tools/ReportCopies.psm1" "$D/tools/"
+# Lets an update keep the tools Part 1 already downloaded (install-latest, Get-ToolPack, Get-AVTools).
+cp "$SRC/tools/StagedTools.psm1" "$D/tools/"
 
 # Optional tool-pack downloader/stager scripts. Copy when present, warn when not.
 missing_tools=""

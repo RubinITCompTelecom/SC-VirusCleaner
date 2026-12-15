@@ -294,6 +294,18 @@ function Ensure-Tool {
     return (Get-DownloadFile -Url $Url -Dest $Dest -Label $Label)
 }
 
+# --- After an update: take verified scanners from an older version installed
+# next to this one before downloading (tools\StagedTools.psm1). Only for the
+# default tools\AV folder of this package.
+if (-not $Force -and ([IO.Path]::GetFullPath((Split-Path -Parent $ToolDir)).TrimEnd('\') -ieq ([IO.Path]::GetFullPath($PSScriptRoot)).TrimEnd('\'))) {
+    try {
+        Import-Module (Join-Path $PSScriptRoot 'StagedTools.psm1') -Force -ErrorAction Stop
+        foreach ($c in @(Import-StagedToolsFromSiblings -FilesDir (Split-Path -Parent $PSScriptRoot))) {
+            Say ("  " + $c.Tool + ": copied from the earlier version in " + $c.Source + " (no download needed)") 'Green'
+        }
+    } catch { }
+}
+
 # --- KVRT: fetch from Kaspersky's official URL when missing/corrupt --------
 # Endpoint previously verified live as the official current KVRT distribution.
 $failures = @()

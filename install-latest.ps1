@@ -14,6 +14,10 @@
       and starts the launcher (the same file you would double-click after a
       manual download). Nothing outside that folder is touched, and nothing
       from the zip runs except that launcher.
+    - When it runs from an installed copy (the window's Get latest version
+      button), it copies that copy's already-staged tools (Sysinternals pack,
+      KVRT, ESET) into the new version after checking each file's hash and
+      signature, so Stage tools does not have to download them again.
     - No admin rights are needed to install. The guided runner elevates
       itself via UAC only when a step actually needs it (preflight/removal).
     - The zip is NOT hash-verified: you are trusting the release assets at
@@ -201,6 +205,24 @@ if (-not (Test-Path -LiteralPath $bat)) { throw ("Bundle missing " + (Split-Path
 Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 
 Write-Host ("  installed:  v" + $ver + " -> " + $runDir) -ForegroundColor Green
+
+# 5b. Keep what Part 1 (Stage tools) already downloaded. When this script runs
+# from an installed copy (the window's Get latest version button), copy that
+# copy's verified tool pack and scanners into the new version, so they are not
+# downloaded again. Only signed, hash-checked files are copied; anything else
+# is fetched by Part 1 as usual. Never fails the install.
+$newFiles = Split-Path -Parent $verFile
+if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'tools') -PathType Container)) {
+    try {
+        $carryModule = Join-Path $newFiles 'tools\StagedTools.psm1'
+        if (-not (Test-Path -LiteralPath $carryModule)) { $carryModule = Join-Path $PSScriptRoot 'tools\StagedTools.psm1' }
+        if (Test-Path -LiteralPath $carryModule) {
+            Import-Module $carryModule -Force -ErrorAction Stop
+            $carried = @(Copy-StagedTools -Source $PSScriptRoot -Target $newFiles | Where-Object { $_.Status -eq 'Copied' })
+            if ($carried.Count) { Write-Host ("  kept staged tools (no new download): " + (($carried | ForEach-Object { $_.Tool }) -join ', ')) -ForegroundColor Green }
+        }
+    } catch { Write-Host ("  (could not copy the staged tools: " + $_.Exception.Message + " - Part 1 downloads them)") -ForegroundColor DarkGray }
+}
 
 # 6. Launch it (unless told not to).
 if ($NoLaunch) {

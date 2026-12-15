@@ -101,6 +101,7 @@ your desktop.
   the computer back on the internet; do that and click **It is online - continue**. This runs antivirus scans for
   anything else the scammer left.
 - To get the newest version of the tool, click **Get latest version** at the top of the window (needs the internet).
+  The tools that **Stage tools** already downloaded come along: the new version copies them from the old one (only files that still match what was downloaded and carry a valid Microsoft, Kaspersky or ESET signature), so they are not downloaded again and Offline still has them.
 - Ask your IT person about Remote Access Tool Blocker, so the scammer can't talk you into installing another program
   like this. The **Get the blocker** button in the window links to it.
 

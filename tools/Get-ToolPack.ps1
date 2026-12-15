@@ -216,6 +216,17 @@ if ($Verify) {
 }
 
 # DOWNLOAD MODE: Download and extract tools
+# After an update the new copy has no tools yet. Take verified copies from an
+# older version installed next to this one first, so nothing is downloaded
+# again and an Offline run still has its tools (tools\StagedTools.psm1).
+if (-not $Force -and $ToolDir -and ([IO.Path]::GetFullPath($ToolDir).TrimEnd('\') -ieq ([IO.Path]::GetFullPath($PSScriptRoot)).TrimEnd('\'))) {
+    try {
+        Import-Module (Join-Path $PSScriptRoot 'StagedTools.psm1') -Force -ErrorAction Stop
+        foreach ($c in @(Import-StagedToolsFromSiblings -FilesDir (Split-Path -Parent $PSScriptRoot))) {
+            if (-not $Quiet) { Write-Host ("$($c.Tool): copied from the earlier version in $($c.Source) (no download needed)") -ForegroundColor Green }
+        }
+    } catch { }
+}
 $manifest = Load-Manifest $manifestPath
 $downloadTimestamp = [System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 

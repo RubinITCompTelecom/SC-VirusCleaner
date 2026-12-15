@@ -2,6 +2,12 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.2] - 2026-12-15 - Updates keep the staged tools
+
+- **Get latest version** keeps what **Stage tools** already downloaded. The update copies the old copy's Sysinternals pack, KVRT and ESET into the new version, and when the new copy finds a tool missing (Stage tools, or the start of an Offline run) it first takes it from an older version installed next to it (`Desktop\SC-VirusCleaner\v<version>`). So nothing is downloaded again and an Offline run after an update still has its tools.
+- Only safe copies are carried: a plain local file (no link or junction), the size and SHA-256 recorded when it was downloaded, and a valid signature from Microsoft (Sysinternals), Kaspersky (KVRT) or ESET. A copy is checked again after it lands, and a tool already valid in the new copy is never replaced. Anything else is downloaded as before. New module `tools\StagedTools.psm1`; tests `tests\test_staged_tools_carry.ps1` (25 checks).
+- Updating from 1.8.14-alpha.1 or older: their update button cannot copy, so the new copy takes the tools from the old one when it sits next to it under `Desktop\SC-VirusCleaner`. A copy unpacked elsewhere stages again.
+
 ## [1.8.14-alpha.1] - 2026-12-15 - Detection gaps review (alpha)
 
 - First alpha of 1.8.14. Published for a few hours as 1.8.13-beta.14; same detection code, renamed and rebuilt.

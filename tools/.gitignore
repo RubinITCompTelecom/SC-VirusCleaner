@@ -9,3 +9,4 @@
 !Write-PhaseMarker.ps1
 !RunRootSecurity.psm1
 !ReportCopies.psm1
+!StagedTools.psm1

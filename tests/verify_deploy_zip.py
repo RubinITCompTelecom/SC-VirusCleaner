@@ -60,7 +60,7 @@ def verify(path, version, commit):
             "New-InvestigationReport.ps1", "Submit-ConnectWiseReport.ps1", "Write-ScannerSummary.ps1",
             "tools/Keep-Awake.ps1", "tools/Confirm-OnBattery.ps1",
             "START-HERE-OFFLINE.bat", "START-HERE-ONLINE.bat", "OFFLINE-ONLINE-SPLIT.md",
-            "tools/Find-OfflineRun.ps1", "tools/Write-PhaseMarker.ps1", "tools/RunRootSecurity.psm1", "tools/ReportCopies.psm1",
+            "tools/Find-OfflineRun.ps1", "tools/Write-PhaseMarker.ps1", "tools/RunRootSecurity.psm1", "tools/ReportCopies.psm1", "tools/StagedTools.psm1",
             "START-HERE-GUI.bat", "gui/Gui.Core.psm1", "gui/Start-CleanupGui.ps1", "gui/MainWindow.xaml", "gui/steps.json",
             "README.md", "DEPLOY.md", "CHANGELOG.md", "docs/12-post-av-persistence.md",
         }
