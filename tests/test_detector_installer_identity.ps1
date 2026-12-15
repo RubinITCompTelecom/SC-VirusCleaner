@@ -47,6 +47,10 @@ try {
     $file = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Support&h=url.example&p=443' }
     $cov = Get-ScInstallerIdentity @($file)
     if ($file.EmbeddedRelayHost -ne 'url.example' -or $file.EmbeddedPort -ne 443) { throw 'Missing download URL identity' }
+    $conflicts = @(foreach ($tail in '&h=PrivateToken123.signature','&H=PrivateToken123.signature','&%68=PrivateToken123.signature','&e=Access','&p=444','&s=invalid','&k=a&k=b') {
+        [pscustomobject]@{Path=$path; HostUrl="https://example.org/?e=Support&h=url.example&p=443$tail"}
+    })
+    $null = Get-ScInstallerIdentity $conflicts
     $bad = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Support&h=user%3Apass%40url.example&p=443' }
     $cov = Get-ScInstallerIdentity @($bad)
     if ($bad.EmbeddedRelayHost) { throw 'Accepted invalid relay or invalid launch' }
@@ -58,6 +62,14 @@ try {
     foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
         . ([scriptblock]::Create($fn.Extent.Text))
     }
+    foreach ($mode in $true,$false) {
+        $script:AnonymizeForShare = $mode
+        $shared = New-SafeReport ([pscustomobject]@{ScreenConnect=[pscustomobject]@{InstallerFiles=$conflicts}})
+        if ($shared.ScreenConnect.InstallerFiles.Count -or ($shared | ConvertTo-Json -Depth 12) -match 'PrivateToken123') {
+            throw "Ambiguous download identity shared (anonymized=$mode)"
+        }
+    }
+    if (@($conflicts | Where-Object EmbeddedRelayHost).Count) { throw 'Ambiguous download identity recorded' }
     $script:AnonymizeForShare = $true
     $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($file,@{EmbeddedRelayHost="PrivateToken123"}) } })
     $json = $safe | ConvertTo-Json -Depth 12

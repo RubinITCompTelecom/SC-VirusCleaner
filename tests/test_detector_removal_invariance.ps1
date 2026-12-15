@@ -89,6 +89,7 @@ try {
     $sc['ProcessLineage'] = @(@{ProcessId=123; Name='fixture.exe'})
     $sc['SessionEvidence'] = @{Files=@(@{Path=$valid.MainExe})}
     $sc['ActivityEvents'] = @(@{SessionUser='fixture'; TransferredFiles=@($valid.MainExe)})
+    $installer['EmbeddedIdentitySource'] = 'DownloadUrl'
     $installer['EmbeddedRelayHost'] = 'example.invalid'
     $installer['EmbeddedPort'] = 443
     $installer['EmbeddedSessionType'] = 'Access'

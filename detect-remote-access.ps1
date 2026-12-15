@@ -1072,15 +1072,28 @@ function Get-ScInstallerIdentity {
             if ($url.Length -ge 400) { $cov.Truncated = $true; continue }
             $uri = $null
             if (-not [uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -notin 'https','http') { continue }
-            $blob = Find-ScParamBlob -Text $uri.Query
+            # Validate the whole query before converting it to a last-value-wins map.
+            $blob = $uri.Query
+            $seenIdentity = @{}
+            $ambiguous = $false
+            foreach ($pair in @(Get-ScParameterPair -Blob $blob)) {
+                if ($pair.Key -match '%') { $ambiguous = $true; break }
+                if ($pair.Key -notin 'e','h','p','s','k') { continue }
+                if ($seenIdentity.ContainsKey($pair.Key)) { $ambiguous = $true; break }
+                $seenIdentity[$pair.Key] = $true
+            }
+            if ($ambiguous) { continue }
         }
         if (-not $blob) { continue }
         $map = ConvertFrom-ScParamBlob -Blob $blob
         if ([uri]::CheckHostName([string]$map.h) -eq 'Unknown') { continue }
         # Generic download parameters (especially h=) can be private tokens.
-        if ($fromUrl -and ($map.e -notin 'Access','Support','Meeting' -or
-            ([string]$map.h -notmatch '[.:]') -or
-            (-not (Test-ScLaunchBlob $blob) -and ($map.p -notmatch '^[0-9]{1,5}$' -or [int]$map.p -lt 1 -or [int]$map.p -gt 65535)))) { continue }
+        if ($fromUrl) {
+            if ($map.e -notin 'Access','Support','Meeting' -or [string]$map.h -notmatch '[.:]') { continue }
+            if ($seenIdentity.ContainsKey('s')) {
+                if (-not (Test-ScLaunchBlob $blob)) { continue }
+            } elseif ($map.p -notmatch '^[0-9]{1,5}$' -or [int]$map.p -lt 1 -or [int]$map.p -gt 65535) { continue }
+        }
         $port = 0
         $identity = [ordered]@{
             EmbeddedIdentitySource = $(if ($fromUrl) { 'DownloadUrl' } else { 'Installer' })
@@ -3038,7 +3051,7 @@ function Find-ScInstallerDatabase {
     }
     $coverage = [PSCustomObject]@{
         Collector = 'InstallerDatabase'; Scope = 'Machine-wide products'; Limit = $MaxFindings; EventsRead = $read; Truncated = $truncated
-        Status = if (-not $available) { 'Unavailable' } elseif ($failed -or $truncated) { 'Partial' } else { 'Complete' }
+        Status = if ($truncated) { 'Partial' } elseif (-not $available) { 'Unavailable' } elseif ($failed) { 'Partial' } else { 'Complete' }
         Error = if ($failed) { "$failed unreadable Windows Installer registry locations" }
     }
     return [PSCustomObject]@{ Findings = @($records.Values); Coverage = $coverage }
