@@ -64,7 +64,10 @@ $fixture = [ordered]@{
             @{ Kind = 'InstallerDatabase'; InstallSource = 'PrivateMsiSource' }
             @{ Kind = 'SafeBootKey'; Path = 'PrivateBootKey' }
         )
-        InstallerFiles = @(@{EmbeddedRelayHost='PrivateToken123';HostUrl='https://example.org/?a=1&b=2&h=PrivateToken123'})
+        InstallerFiles = @(
+            @{EmbeddedRelayHost='PrivateToken123';HostUrl='https://example.org/?a=1&b=2&h=PrivateToken123'}
+            @{EmbeddedRelayHost='PrivateToken123.signature'; EmbeddedSessionType='Support'; EmbeddedIdentitySource='DownloadUrl'}
+        )
         SessionEvidence = @{ Files = @(@{ Path = 'C:\PrivateSessionFile.txt' }) }
         ActivityEvents = @(@{ SessionUser = 'PrivateSessionUser'; TransferredFiles = @('PrivateTransfer.txt') })
     }

@@ -50,6 +50,9 @@ try {
     $conflicts = @(foreach ($tail in '&h=PrivateToken123.signature','&H=PrivateToken123.signature','&%68=PrivateToken123.signature','&e=Access','&p=444','&s=invalid','&k=a&k=b') {
         [pscustomobject]@{Path=$path; HostUrl="https://example.org/?e=Support&h=url.example&p=443$tail"}
     })
+    $conflicts += @(foreach ($query in 'h&h=PrivateToken123.signature','%68&h=PrivateToken123.signature','s&h=url.example','h=url.example&k') {
+        [pscustomobject]@{Path=$path; HostUrl="https://example.org/?e=Support&$query&p=443"}
+    })
     $null = Get-ScInstallerIdentity $conflicts
     $bad = [pscustomobject]@{ Path = $path; HostUrl = 'https://example.org/?e=Support&h=user%3Apass%40url.example&p=443' }
     $cov = Get-ScInstallerIdentity @($bad)
@@ -64,6 +67,10 @@ try {
     }
     foreach ($mode in $true,$false) {
         $script:AnonymizeForShare = $mode
+        $mixed = New-SafeReport ([pscustomobject]@{ScreenConnect=[pscustomobject]@{InstallerFiles=@($split,$file)}})
+        if ($mixed.ScreenConnect.InstallerFiles.Count -ne 1 -or $mixed.ScreenConnect.InstallerFiles[0].EmbeddedRelayHost -ne 'relay.example') {
+            throw 'Only identities from installer bytes may be shared'
+        }
         $shared = New-SafeReport ([pscustomobject]@{ScreenConnect=[pscustomobject]@{InstallerFiles=$conflicts}})
         if ($shared.ScreenConnect.InstallerFiles.Count -or ($shared | ConvertTo-Json -Depth 12) -match 'PrivateToken123') {
             throw "Ambiguous download identity shared (anonymized=$mode)"
@@ -71,8 +78,8 @@ try {
     }
     if (@($conflicts | Where-Object EmbeddedRelayHost).Count) { throw 'Ambiguous download identity recorded' }
     $script:AnonymizeForShare = $true
-    $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($file,@{EmbeddedRelayHost="PrivateToken123"}) } })
+    $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($split,$file,@{EmbeddedRelayHost="PrivateToken123"}) } })
     $json = $safe | ConvertTo-Json -Depth 12
-    if ($json -notmatch 'url.example' -or $json -match 'https://example.org|HostUrl|secret|PrivateToken123') { throw 'Installer identity share boundary' }
+    if ($json -notmatch 'relay.example' -or $json -match 'url.example|https://example.org|HostUrl|secret|PrivateToken123') { throw 'Installer identity share boundary' }
     Write-Host 'PASS: bounded installer identity and sanitized report'
 } finally { Remove-Item -LiteralPath $path -Force }

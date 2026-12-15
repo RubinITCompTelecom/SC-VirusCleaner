@@ -1076,6 +1076,12 @@ function Get-ScInstallerIdentity {
             $blob = $uri.Query
             $seenIdentity = @{}
             $ambiguous = $false
+            # The shared parser skips bare keys such as '&h', so reject any
+            # segment without a named value before it is parsed.
+            foreach ($segment in ($blob.TrimStart('?') -split '&')) {
+                if ($segment -and $segment.IndexOf('=') -lt 1) { $ambiguous = $true; break }
+            }
+            if ($ambiguous) { continue }
             foreach ($pair in @(Get-ScParameterPair -Blob $blob)) {
                 if ($pair.Key -match '%') { $ambiguous = $true; break }
                 if ($pair.Key -notin 'e','h','p','s','k') { continue }

@@ -422,8 +422,10 @@ function New-SafeReport {
         ScreenConnect   = [ordered]@{
             Instances   = @($instances)
             InstallerFiles = @(foreach ($installer in @(Get-ArrayValue (Get-Field $screen 'InstallerFiles'))) {
-                # Legacy detectors could mistake a private URL parameter for a relay.
-                if ((Get-Field $installer 'EmbeddedIdentitySource') -notin 'Installer','DownloadUrl' -or
+                # Download URL parameters (and legacy findings without a source)
+                # can hold private tokens. Share only identities read from the
+                # installer bytes; URL-derived identities stay in the local report.
+                if ((Get-Field $installer 'EmbeddedIdentitySource') -ne 'Installer' -or
                     (Get-Field $installer 'EmbeddedSessionType') -notin 'Access','Support','Meeting' -or
                     -not (Get-Field $installer 'EmbeddedRelayHost')) { continue }
                 [ordered]@{
