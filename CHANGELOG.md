@@ -2,8 +2,10 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
-## [1.8.13-beta.14] - 2026-12-15 - Local review fixes
+## [1.8.14-alpha.1] - 2026-12-15 - Detection gaps review (alpha)
 
+- First alpha of 1.8.14. Published for a few hours as 1.8.13-beta.14; same detection code, renamed and rebuilt.
+- Reject download URLs with a key that has no value (such as `&h`). Shared reports carry only relay identities read from the installer bytes; download-URL identities stay in the local report.
 - Filter installer download parameters before sharing and omit unverified legacy installer identities. Avoid fingerprinting clipped keys.
 - Preserve user settings under shared config limits and continue scanning later registry and evidence roots after a per-root limit.
 - Restore unnamed legacy indicator overrides and preserve built-in campaigns when a name matches a dictionary property.
