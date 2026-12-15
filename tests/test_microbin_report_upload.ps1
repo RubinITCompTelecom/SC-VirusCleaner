@@ -59,12 +59,18 @@ $fixture = [ordered]@{
     RunAsUser = 'Bob'
     DeliveryContext = 'malvertising'
     ScreenConnect = @{
-        ReviewFindings = @(@{ Kind = 'ClickOnceRegistry'; Path = 'HKU:\PrivateClickOnceUser\ScreenConnect.Client' })
+        ReviewFindings = @(
+            @{ Kind = 'ClickOnceRegistry'; Path = 'HKU:\PrivateClickOnceUser\ScreenConnect.Client' }
+            @{ Kind = 'InstallerDatabase'; InstallSource = 'PrivateMsiSource' }
+            @{ Kind = 'SafeBootKey'; Path = 'PrivateBootKey' }
+        )
+        InstallerFiles = @(@{EmbeddedRelayHost='PrivateToken123';HostUrl='https://example.org/?a=1&b=2&h=PrivateToken123'})
         SessionEvidence = @{ Files = @(@{ Path = 'C:\PrivateSessionFile.txt' }) }
         ActivityEvents = @(@{ SessionUser = 'PrivateSessionUser'; TransferredFiles = @('PrivateTransfer.txt') })
     }
     Instances = @(
         [ordered]@{
+            SignatureDetails = @{ SignerIssuer = 'PrivateIssuer'; SignatureStatusMessage = 'PrivateStatus' }
             Identifier = 'ABCDEF123456'
             RelayHost = 'evil-relay.example'
             RelayPort = 443
@@ -259,6 +265,7 @@ try {
         foreach ($entry in $package.Entries) {
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            Check ('Local installer and registry details excluded from ' + $entry.Name) ($contents -notmatch 'PrivateMsiSource|PrivateBootKey|PrivateToken123|PrivateIssuer|PrivateStatus') $entry.Name
             Check ('ClickOnce registry data excluded from ' + $entry.Name) ($contents -notmatch 'ClickOnceRegistry|PrivateClickOnceUser') $entry.Name
             Check ('Session files excluded from ' + $entry.Name) ($contents -notmatch 'SessionEvidence|PrivateSessionFile') $entry.Name
             Check ('Session event details excluded from ' + $entry.Name) ($contents -notmatch 'PrivateSessionUser|PrivateTransfer') $entry.Name
@@ -301,6 +308,7 @@ try {
         try { $bodyJson = $bodyText | ConvertFrom-Json } catch { }
         Check 'paste content is valid sanitized report JSON' ($null -ne $bodyJson -and [int]$bodyJson.SchemaVersion -eq 2) $bodyText
         Check 'paste has an anonymous PC id instead of the computer name' ($null -ne $bodyJson -and [string]$bodyJson.ComputerName -match '^PC-[0-9a-f]{10}$' -and $bodyText -notmatch 'CLIENT-99') $bodyText
+        Check 'Local installer and registry details excluded from MicroBin' ($bodyText -notmatch 'PrivateMsiSource|PrivateBootKey|PrivateToken123|PrivateIssuer|PrivateStatus') $bodyText
         Check 'ClickOnce registry data stays out of MicroBin' ($bodyText -notmatch 'ClickOnceRegistry|PrivateClickOnceUser') $bodyText
         Check 'Session files stay out of MicroBin' ($bodyText -notmatch 'SessionEvidence|PrivateSessionFile') $bodyText
         Check 'Session event details stay out of MicroBin' ($bodyText -notmatch 'PrivateSessionUser|PrivateTransfer') $bodyText

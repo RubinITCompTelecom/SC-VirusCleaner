@@ -11,7 +11,22 @@ $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.As
 . ([scriptblock]::Create($assign.Extent.Text))
 $path = [IO.Path]::GetTempFileName()
 try {
+    $token = [pscustomobject]@{Path=$path;HostUrl='https://example.org/?a=1&b=2&h=PrivateToken123'}
+    $cut = [pscustomobject]@{Path=$path;HostUrl=('https://example.org/?e=Support&h=url.example&p=443&k='+('A'*425)).Substring(0,400)}
+    $result = Get-ScInstallerIdentity @($token,$cut)
+    if ($token.EmbeddedRelayHost -or $cut.EmbeddedKeyFingerprint -or -not $result.Truncated) { throw 'Unsafe URL fallback' }
+    [IO.File]::WriteAllText($path, ('a'*9000)+'mode=Access')
+    if ((Get-ScInstallerIdentity @($token)).Truncated) { throw 'False launch marker' }
     $launch = '?e=Access&h=relay.example&p=8041&s=12345678-1234-1234-1234-123456789abc&k=secret'
+    $stream = [IO.File]::Create($path)
+    try {
+        $stream.Position = 1048413
+        $data = [Text.Encoding]::Unicode.GetBytes($launch + ('Q'*120) + [char]0)
+        $stream.Write($data,0,$data.Length)
+    } finally { $stream.Dispose() }
+    $split = [pscustomobject]@{Path=$path}
+    $null = Get-ScInstallerIdentity @($split)
+    if ($split.EmbeddedKeyFingerprint -ne (Get-Sha256Hex ('secret'+('Q'*120))).Substring(0,16)) { throw 'Split UTF16 key' }
     foreach ($encoding in [Text.Encoding]::ASCII, [Text.Encoding]::Unicode) {
         foreach ($offset in 2, 3, (1MB - 13)) {
             $padding = New-Object byte[] $offset
@@ -44,8 +59,8 @@ try {
         . ([scriptblock]::Create($fn.Extent.Text))
     }
     $script:AnonymizeForShare = $true
-    $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($file) } })
+    $safe = New-SafeReport ([pscustomobject]@{ ScreenConnect = [pscustomobject]@{ InstallerFiles = @($file,@{EmbeddedRelayHost="PrivateToken123"}) } })
     $json = $safe | ConvertTo-Json -Depth 12
-    if ($json -notmatch 'url.example' -or $json -match 'https://example.org|HostUrl|secret') { throw 'Installer identity share boundary' }
+    if ($json -notmatch 'url.example' -or $json -match 'https://example.org|HostUrl|secret|PrivateToken123') { throw 'Installer identity share boundary' }
     Write-Host 'PASS: bounded installer identity and sanitized report'
 } finally { Remove-Item -LiteralPath $path -Force }

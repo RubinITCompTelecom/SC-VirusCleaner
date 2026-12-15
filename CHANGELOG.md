@@ -2,6 +2,14 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.13-beta.14] - 2026-12-15 - Local review fixes
+
+- Filter installer download parameters before sharing and omit unverified legacy installer identities. Avoid fingerprinting clipped keys.
+- Preserve user settings under shared config limits and continue scanning later registry and evidence roots after a per-root limit.
+- Restore unnamed legacy indicator overrides and preserve built-in campaigns when a name matches a dictionary property.
+- Distinguish signature mismatches from campaign matches and separate unconfirmed ClickOnce processes in local reports.
+- Suppress older GUI update offers. Removal gates are unchanged. Live client validation remains pending.
+
 ## [1.8.13-beta.13] - 2026-12-14 - ScreenConnect detection review
 
 - Read configuration files from matching installation and data folders under shared limits. Preserve both raw copies when filenames match.

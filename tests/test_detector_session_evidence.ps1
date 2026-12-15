@@ -31,6 +31,11 @@ try {
     $expired = Find-ScSessionResidue @($dir) -BudgetSeconds 0
     if (-not $expired.Coverage.Truncated -or $expired.Findings.Count) { throw 'Expired budget allowed reads' }
     if ((Find-ScSessionResidue @('.') -BudgetSeconds 1).Coverage.Status -ne 'Unavailable') { throw 'Relative root allowed' }
+    $second = Join-Path $dir 'second'
+    $null = New-Item -ItemType Directory -Path $second
+    [IO.File]::WriteAllText("$second\later.txt",'later')
+    $limited = Find-ScSessionResidue @($dir,$second) -MaxEntriesPerRoot 1
+    if ($limited.Findings.Count -ne 2 -or -not $limited.Coverage.Truncated) { throw 'Lost second folder' }
     $doc = @{ComputerName='Fixture'; ScreenConnect=@{Instances=@(); SessionEvidence=@{Files=$r.Findings}}}
     $json = $doc | ConvertTo-Json -Depth 10
     if ($json -match 'private-password|fixture-pattern') { throw 'File contents escaped the collector' }

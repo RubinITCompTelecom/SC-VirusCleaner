@@ -422,7 +422,10 @@ function New-SafeReport {
         ScreenConnect   = [ordered]@{
             Instances   = @($instances)
             InstallerFiles = @(foreach ($installer in @(Get-ArrayValue (Get-Field $screen 'InstallerFiles'))) {
-                if (-not (Get-Field $installer 'EmbeddedRelayHost')) { continue }
+                # Legacy detectors could mistake a private URL parameter for a relay.
+                if ((Get-Field $installer 'EmbeddedIdentitySource') -notin 'Installer','DownloadUrl' -or
+                    (Get-Field $installer 'EmbeddedSessionType') -notin 'Access','Support','Meeting' -or
+                    -not (Get-Field $installer 'EmbeddedRelayHost')) { continue }
                 [ordered]@{
                     SHA256 = Convert-ReportScalar (Get-Field $installer 'SHA256')
                     EmbeddedRelayHost = Convert-ReportScalar (Get-Field $installer 'EmbeddedRelayHost')

@@ -12,7 +12,7 @@ function Get-ChildItem {
     if ($blocked) { throw 'Access denied' }
     if ($LiteralPath -like '*unloaded*') { throw 'Unloaded hive was queried' }
     switch -Wildcard ($LiteralPath) {
-        '*\Minimal' { $names = 'Service (old)', 'Service (old) extra' }
+        '*\Minimal' { $names = 'Service (old)', 'Service (old) extra', 'other' }
         '*\Network' { $names = 'Service [a]', 'Service a' }
         '*\Deployment\SideBySide\2.0' {
             if (-not $Recurse) { throw 'Nested key missed' }
@@ -28,7 +28,9 @@ $argsForScan = @{
     Profiles = @([pscustomobject]@{ HiveRoot = 'HKU:\fixture'; Loaded = $true })
 }
 $scan = Find-ScLeftoverRegistration @argsForScan
-if ($scan.Coverage.Status -ne 'Complete' -or $scan.Findings.Count -ne 3 -or
+$limited = Find-ScLeftoverRegistration @argsForScan -MaxEntriesPerRoot 2
+if (-not $limited.Coverage.Truncated -or $limited.Findings.Count -ne 3) { throw 'Lost later registry roots' }
+if ($scan.Coverage.Status -ne 'Partial' -or $scan.Coverage.Error -notmatch 'literal' -or $scan.Findings.Count -ne 3 -or
     @($scan.Findings | Where-Object Kind -eq 'SafeBootKey').Count -ne 2 -or
     $scan.Findings.Identity -notcontains 'Service [a]' -or $scan.Findings.Identity -notcontains 'Service (old)' -or
     $scan.Findings.Kind -notcontains 'ClickOnceRegistry') { throw 'Expected exact current and historical matches plus ClickOnce' }

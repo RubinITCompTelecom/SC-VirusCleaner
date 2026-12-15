@@ -1003,7 +1003,7 @@ function Get-GuiFindingsView {
     $view = [pscustomobject]@{
         Available = $false; Error = ''; Path = $Path; ComputerName = ''; GeneratedUtc = ''
         Instances = @(); ManualReviewInstances = @(); InstallerFiles = @(); OtherTargets = @()
-        ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0
+        ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0; SignatureMismatchCount = 0
         ReviewFindingsCount = 0; ActivityEventCount = 0
     }
     $r = Read-GuiJson -Path $Path
@@ -1020,7 +1020,13 @@ function Get-GuiFindingsView {
     # Campaign matches (detector CampaignCheck + per-instance High warnings). A count only:
     # the cards stay neutral (D4); the report says what matched and where.
     $campHigh = @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'CampaignCheck') 'Findings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count
-    foreach ($ci in $raw) { $campHigh += @(ConvertTo-GuiItems (Get-GuiProp $ci 'Warnings') | Where-Object { [string](Get-GuiProp $_ 'Level') -eq 'High' }).Count }
+    foreach ($ci in $raw) {
+        foreach ($warning in @(ConvertTo-GuiItems (Get-GuiProp $ci 'Warnings'))) {
+            if ((Get-GuiProp $warning 'Level') -ne 'High') { continue }
+            if ((Get-GuiProp $warning 'Code') -eq 'TamperedBinary') { $view.SignatureMismatchCount++ }
+            else { $campHigh++ }
+        }
+    }
     $view.CampaignMatchCount = $campHigh
     $view.HistoricalCount = @(ConvertTo-GuiItems (Get-GuiProp $sc 'Historical')).Count
     # ScreenConnect installer files in user folders. Number = the file's place in the findings list,

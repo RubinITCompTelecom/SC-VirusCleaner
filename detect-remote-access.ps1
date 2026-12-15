@@ -1016,7 +1016,7 @@ function Get-ScInstallerIdentity {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $cov = [pscustomobject]@{ Collector = 'InstallerIdentity'; Status = 'Complete'; ItemsRead = 0
         Limit = "Per file: $MaxBytes bytes, total: $BudgetSeconds seconds"; Truncated = $false; Error = $null }
-    $marker = [regex]'(?i)e=(Access|Support|Meeting)'
+    $marker = [regex]'(?i)(?<![a-z0-9_])e=(Access|Support|Meeting)'
     $buffer = New-Object byte[] (1MB)
     foreach ($installer in $InstallerFiles) {
         if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $cov.Truncated = $true; break }
@@ -1037,7 +1037,7 @@ function Get-ScInstallerIdentity {
                     # distinct from printable ASCII, including question marks.
                     foreach ($offset in -1, 0, 1) {
                         if ($offset -lt 0) { $text = [Text.Encoding]::GetEncoding(28591).GetString($buffer, 0, $read) }
-                        else { $text = [Text.Encoding]::Unicode.GetString($buffer, $offset, $read - $offset) }
+                        else { $text = [Text.Encoding]::Unicode.GetString($buffer, $offset, $read - $offset - (($read - $offset) % 2)) }
                         if (-not $marker.IsMatch($text)) { continue }
                         $text = $text -replace '[^\x20-\x7e]', [char]10
                         # Keep adversarial binary input out of the general parser.
@@ -1049,6 +1049,7 @@ function Get-ScInstallerIdentity {
                             $end = $text.IndexOf([char]10, $hit.Index)
                             if ($end -lt 0) {
                                 if ($stream.Position -lt $stream.Length) { break }
+                                if ($offset -ge 0 -and ($read - $offset) % 2) { $cov.Truncated = $true; break }
                                 $end = $text.Length
                             }
                             if ($end - $start -gt 8KB) { $cov.Truncated = $true }
@@ -1064,12 +1065,25 @@ function Get-ScInstallerIdentity {
                 $cov.ItemsRead++
             } finally { $stream.Dispose() }
         } catch { $cov.Error = $_.Exception.Message }
-        if (-not $blob) { $blob = Find-ScParamBlob -Text $installer.HostUrl }
+        $fromUrl = -not $blob
+        if ($fromUrl) {
+            $url = [string]$installer.HostUrl
+            # The ADS reader retains at most 400 characters. Never hash a possibly clipped key.
+            if ($url.Length -ge 400) { $cov.Truncated = $true; continue }
+            $uri = $null
+            if (-not [uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -notin 'https','http') { continue }
+            $blob = Find-ScParamBlob -Text $uri.Query
+        }
         if (-not $blob) { continue }
         $map = ConvertFrom-ScParamBlob -Blob $blob
         if ([uri]::CheckHostName([string]$map.h) -eq 'Unknown') { continue }
+        # Generic download parameters (especially h=) can be private tokens.
+        if ($fromUrl -and ($map.e -notin 'Access','Support','Meeting' -or
+            ([string]$map.h -notmatch '[.:]') -or
+            (-not (Test-ScLaunchBlob $blob) -and ($map.p -notmatch '^[0-9]{1,5}$' -or [int]$map.p -lt 1 -or [int]$map.p -gt 65535)))) { continue }
         $port = 0
         $identity = [ordered]@{
+            EmbeddedIdentitySource = $(if ($fromUrl) { 'DownloadUrl' } else { 'Installer' })
             EmbeddedRelayHost = [string]$map.h
             EmbeddedPort = $(if ([int]::TryParse($map.p, [ref]$port) -and $port -ge 1 -and $port -le 65535) { $port })
             EmbeddedSessionType = $(if ($map.e -in 'Access','Support','Meeting') { [string]$map.e })
@@ -1318,6 +1332,7 @@ function Get-ScIndicators {
             } elseif (-not $doc.schema -or $doc.schema -eq 1) {
                 # Schema 1 used the local file path as provenance.
                 if (-not $doc.rogueClientIds) { throw 'Incomplete legacy list' }
+                if (-not $doc.name) { $doc | Add-Member -NotePropertyName name -NotePropertyValue 'Legacy override' -Force }
                 $doc | Add-Member -NotePropertyName Source -NotePropertyValue $OverridePath -Force
                 $pending = @($doc)
                 $settings = $doc
@@ -1329,14 +1344,16 @@ function Get-ScIndicators {
             foreach ($list in $pending) {
                 if ($list.name -isnot [string] -or [string]::IsNullOrWhiteSpace($list.name) -or $list.source -isnot [string] -or [string]::IsNullOrWhiteSpace($list.source)) { throw 'Missing campaign name or source' }
                 if ($doc.schema -eq 2 -and $list.source -notmatch '^https?://\S+$') { throw 'Expected a source URL' }
+                $hasIndicators = $false
                 foreach ($field in $defaults.campaigns[0].PSObject.Properties.Name) {
                     if ($field -in 'name','asOf','source','Citation') { continue }
                     if ($null -eq $list.$field) {
                         $list | Add-Member -NotePropertyName $field -NotePropertyValue @() -Force
                     } elseif ($list.$field -isnot [array] -or @($list.$field | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) {
                         throw "Invalid $field"
-                    }
+                    } elseif ($list.$field.Count) { $hasIndicators = $true }
                 }
+                if (-not $hasIndicators) { throw 'Empty campaign' }
             }
             # Commit only after validating the whole override.
             foreach ($list in $pending) { $campaigns[$list.name] = $list }
@@ -1346,7 +1363,7 @@ function Get-ScIndicators {
             Write-Log "  ! indicators.json is unreadable or incomplete - using the built-in list" "Yellow"
         }
     }
-    foreach ($list in $campaigns.Values) {
+    foreach ($list in $campaigns.psbase.Values) {
         foreach ($field in 'dynamicDnsSuffixes','usualRelayPorts') {
             $list | Add-Member -NotePropertyName $field -NotePropertyValue $shared.$field -Force
         }
@@ -1523,10 +1540,29 @@ function Invoke-ScCampaignCheck {
             }
         })
         $seen = @{}
+        # Collect the matching campaign names before emitting each port rule once.
+        $portHits = @{}
+        foreach ($result in $results) {
+            foreach ($finding in $result.Findings) {
+                if ($finding.Kind -eq 'Port forwarding rule' -and $finding.Level -eq 'High') {
+                    $key = "$($finding.Where)|$($finding.Detail)"
+                    if (-not $portHits.ContainsKey($key)) { $portHits[$key] = @() }
+                    $portHits[$key] += $result.Name
+                }
+            }
+        }
         $combined = @(foreach ($result in $results) {
             foreach ($finding in $result.Findings) {
                 # Generic observations are independent of the active campaign.
-                if ($finding.Level -eq 'Info' -or ($finding.Level -eq 'Review' -and $finding.Kind -in 'Port forwarding rule','sqlite3.exe in a temp folder')) {
+                if ($finding.Kind -eq 'Port forwarding rule') {
+                    $key = "$($finding.Where)|$($finding.Detail)"
+                    if ($seen[$key]) { continue }
+                    $seen[$key] = $true
+                    if ($portHits[$key]) {
+                        $finding.Level = 'High'
+                        $finding.Detail = "[$($portHits[$key] -join ', ')] $($finding.Detail)"
+                    }
+                } elseif ($finding.Level -eq 'Info' -or ($finding.Level -eq 'Review' -and $finding.Kind -eq 'sqlite3.exe in a temp folder')) {
                     $key = "$($finding.Kind)|$($finding.Where)|$($finding.TimeUtc)|$($finding.Detail)"
                     if ($seen[$key]) { continue }
                     $seen[$key] = $true
@@ -2048,21 +2084,24 @@ function Invoke-ScreenConnectModule {
             if ($exe) { $slot.MainExe = $exe.FullName }
         }
 
+        $rootNumbers = @{}
+        foreach ($root in $roots) { $rootNumbers[$root.TrimEnd('\')] = $rootNumbers.Count }
         $allConfigs = @(foreach ($root in $roots) {
             Get-ChildItem -LiteralPath $root -Filter "*.config" -File -ErrorAction SilentlyContinue | Sort-Object Name
         })
         $mainExeConfigLeaf = if ($slot.MainExe) { ([System.IO.Path]::GetFileName([string]$slot.MainExe) + '.config') } else { '' }
-        # Prioritize <MainExe>.config ahead of the 20-file cap so it can never be pushed out alphabetically.
-        $configs = if ($mainExeConfigLeaf) {
-            @(@($allConfigs | Where-Object { $_.Name -ieq $mainExeConfigLeaf }) + @($allConfigs | Where-Object { $_.Name -ine $mainExeConfigLeaf }) | Select-Object -First 20)
-        } else {
-            @($allConfigs | Select-Object -First 20)
-        }
+        # Keep executable and user settings ahead of unrelated files across both roots.
+        $configs = @(
+            $allConfigs | Where-Object { $_.Name -ieq $mainExeConfigLeaf }
+            $allConfigs | Where-Object { $_.Name -ieq 'user.config' -and $_.Name -ine $mainExeConfigLeaf }
+            $allConfigs | Where-Object { $_.Name -ine $mainExeConfigLeaf -and $_.Name -ine 'user.config' }
+        ) | Select-Object -First 20
+        $skippedConfigs = [Math]::Max(0, $allConfigs.Count - 20)
         $remainingBytes = 1MB
         foreach ($cfg in $configs) {
             if (([int]$cfg.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if (([int]$cfg.Attributes -band 0x441000) -ne 0) { continue }
-            if ($cfg.Length -gt $remainingBytes) { continue }
+            if ($cfg.Length -gt $remainingBytes) { $skippedConfigs++; continue }
             $remainingBytes -= $cfg.Length
             $text = $null
             try { $text = Get-Content -LiteralPath $cfg.FullName -Raw -ErrorAction Stop } catch { }
@@ -2084,8 +2123,9 @@ function Invoke-ScreenConnectModule {
             # parser from real output instead of guessing again.
             if ($RawDir) {
                 $prefix = $slot.Key -replace '[^A-Za-z0-9_.-]', '_'
-                if ($cfg.DirectoryName -ine $configDir) {
-                    $prefix += '__dir' + [array]::IndexOf($roots, $cfg.DirectoryName)
+                $folder = $cfg.DirectoryName.TrimEnd('\')
+                if ($folder -ine ([string]$configDir).TrimEnd('\')) {
+                    $prefix += '__dir' + $rootNumbers[$folder]
                 }
                 $safe = "{0}__{1}" -f $prefix, $cfg.Name
                 $dest = Join-Path $RawDir $safe
@@ -2099,6 +2139,12 @@ function Invoke-ScreenConnectModule {
                 $blob = Find-ScParamBlob $text
                 if ($blob) { Set-SlotParamBlob -Slot $slot -Candidate $blob -Source "config file: $($cfg.Name)" }
             }
+        }
+        if ($skippedConfigs) {
+            [void]$parseIssues.Add([PSCustomObject]@{
+                Key = $slot.Key; Identifier = $slot.Identifier; InstallDir = $slot.InstallDir
+                Issue = "Shared config limit (20 files, 1 MB) skipped $skippedConfigs file(s)"
+            })
         }
 
         # A readable secondary directory must not unlock a skipped primary.
@@ -2540,11 +2586,12 @@ function Find-ScSessionResidue {
                     # Check the remaining time between reads, including inside a large transfer.
                     $sha = [Security.Cryptography.SHA256]::Create()
                     try {
+                        $hashTimedOut = $false
                         while (($size = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                            if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
+                            if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $hashTimedOut = $true; break }
                             [void]$sha.TransformBlock($buffer, 0, $size, $null, 0)
                         }
-                        if ($truncated) { break }
+                        if ($hashTimedOut) { $truncated = $true; break }
                         [void]$sha.TransformFinalBlock($buffer, 0, 0)
                         $hash = [BitConverter]::ToString($sha.Hash).Replace('-', '')
                     } finally { $sha.Dispose() }
@@ -2956,6 +3003,7 @@ function Find-ScInstallerDatabase {
     $truncated = $false
     foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products',
                         'HKLM:\SOFTWARE\Classes\Installer\Products')) {
+        if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
         try {
             $items = @(Get-ChildItem -LiteralPath $root -ErrorAction Stop | Select-Object -First ($MaxEntriesPerRoot + 1))
             $available++
@@ -2989,7 +3037,7 @@ function Find-ScInstallerDatabase {
         }
     }
     $coverage = [PSCustomObject]@{
-        Collector = 'InstallerDatabase'; Limit = $MaxFindings; EventsRead = $read; Truncated = $truncated
+        Collector = 'InstallerDatabase'; Scope = 'Machine-wide products'; Limit = $MaxFindings; EventsRead = $read; Truncated = $truncated
         Status = if (-not $available) { 'Unavailable' } elseif ($failed -or $truncated) { 'Partial' } else { 'Complete' }
         Error = if ($failed) { "$failed unreadable Windows Installer registry locations" }
     }
@@ -3003,8 +3051,11 @@ function Find-ScLeftoverRegistration {
     param($Instances, $Historical, $Profiles, [int]$BudgetSeconds = 6, [int]$MaxEntriesPerRoot = 2000, [int]$MaxFindings = 200)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $names = @{}
-    foreach ($record in (@($Instances) + @($Historical))) {
-        if ($record.ServiceName) { $names[[string]$record.ServiceName] = $true }
+    foreach ($record in $Historical) {
+        if ($record.ServiceName) { $names[[string]$record.ServiceName] = 'historical' }
+    }
+    foreach ($record in $Instances) {
+        if ($record.ServiceName) { $names[[string]$record.ServiceName] = 'current' }
     }
     $roots = [ordered]@{}
     foreach ($mode in 'Minimal','Network') { $roots["HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\$mode"] = 'SafeBootKey' }
@@ -3020,14 +3071,13 @@ function Find-ScLeftoverRegistration {
         if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $truncated = $true; break }
         $kind = $roots[$root]
         $clickOnce = $kind -eq 'ClickOnceRegistry'
+        $rootFull = $stopAll = $false
         $count = 0
         try {
             Get-ChildItem -LiteralPath $root -Recurse:$clickOnce -ErrorAction Stop |
                 Select-Object -First ($MaxEntriesPerRoot + 1) | ForEach-Object {
-                    if (++$count -gt $MaxEntriesPerRoot -or $timer.Elapsed.TotalSeconds -ge $BudgetSeconds) {
-                        $truncated = $true
-                        throw 'Registry scan limit reached'
-                    }
+                    if (++$count -gt $MaxEntriesPerRoot) { $rootFull = $true; throw 'Registry root limit reached' }
+                    if ($timer.Elapsed.TotalSeconds -ge $BudgetSeconds) { $stopAll = $true; throw 'Registry time limit reached' }
                     $read++
                     $name = [string]$_.PSChildName
                     if ($clickOnce) {
@@ -3035,9 +3085,9 @@ function Find-ScLeftoverRegistration {
                         $reason = 'ClickOnce deployment key references ScreenConnect'
                     } else {
                         if (-not $names.ContainsKey($name)) { return }
-                        $reason = 'SafeBoot registration matches a current or historical ScreenConnect service name'
+                        $reason = "SafeBoot registration matches a $($names[$name]) ScreenConnect service name"
                     }
-                    if ($findings.Count -ge $MaxFindings) { $truncated = $true; throw 'Registry finding limit reached' }
+                    if ($findings.Count -ge $MaxFindings) { $stopAll = $true; throw 'Registry finding limit reached' }
                     [void]$findings.Add([PSCustomObject]@{
                         Kind = $kind; Source = 'Registry'; Identity = $name; Path = $_.PSPath
                         MatchedBy = @($name); Reason = $reason
@@ -3048,11 +3098,13 @@ function Find-ScLeftoverRegistration {
             # A loaded hive need not have any ClickOnce deployments.
             if ($clickOnce) { $available++ } else { $failed++ }
         } catch {
-            if ($truncated) { break }
+            if ($stopAll) { $truncated = $true; break }
+            if ($rootFull) { $truncated = $true; $available++; continue }
             $failed++
         }
     }
     $notes = @()
+    if (@($Profiles | Where-Object { $_.Loaded }).Count) { $notes += 'ClickOnce checks only literal ScreenConnect key names' }
     if ($failed) { $notes += "$failed unreadable registry roots" }
     if ($unloaded) { $notes += "$unloaded unloaded user hives" }
     if (-not @($Profiles).Count) { $notes += 'No user profiles available for ClickOnce review' }
@@ -3983,7 +4035,7 @@ try {
             if ($script:EventLogError) { $campaign.Errors = @($campaign.Errors) + @("service installs (System 7045): $($script:EventLogError)") }
         } catch {
             Write-Log "  ! Campaign check failed: $($_.Exception.Message)" "Yellow"
-            $campaign = [PSCustomObject]@{ Name = $indicators.name; AsOf = $indicators.asOf; Source = $indicators.Source; Findings = @(); Checked = @(); Errors = @("campaign check: $($_.Exception.Message)") }
+            $campaign = [PSCustomObject]@{ Name = $indicators.name -join ', '; AsOf = $indicators.asOf -join ', '; Source = $indicators.Source -join ', '; Findings = @(); Checked = @(); Errors = @("campaign check: $($_.Exception.Message)") }
         }
         $campaign | Add-Member -NotePropertyName InstanceCount -NotePropertyValue $allInst.Count -Force
         $campaign | Add-Member -NotePropertyName MultipleClients -NotePropertyValue ($allInst.Count -gt 1) -Force
@@ -4105,9 +4157,11 @@ try {
         }
 
         if ($scResult.PSObject.Properties['ProcessLineage'] -and @($scResult.ProcessLineage).Count -gt 0) {
-            Write-Section ("ScreenConnect child processes (point-in-time snapshot, {0})" -f @($scResult.ProcessLineage).Count)
+            Write-Section ("Child processes (point-in-time snapshot, {0})" -f @($scResult.ProcessLineage).Count)
             foreach ($pl in @($scResult.ProcessLineage | Select-Object -First 30)) {
                 $flag = if ($pl.IsShellOrScriptHost) { ' [SHELL/SCRIPT]' } else { '' }
+                if ($pl.RootSource -eq 'ClickOnceHost') { $flag += ' [UNCONFIRMED ClickOnce host]' }
+                else { $flag += ' [ScreenConnect]' }
                 $line = "  [L{0}] PID {1} (parent {2} {3}) {4}{5}  started {6} UTC" -f $pl.Depth, $pl.ProcessId, $pl.ParentProcessId, $pl.ParentName, $pl.Name, $flag, $pl.StartedUtc
                 Write-Host $line -ForegroundColor $(if ($pl.IsShellOrScriptHost) { 'Yellow' } else { 'Gray' })
                 [void]$script:LogLines.Add($line)

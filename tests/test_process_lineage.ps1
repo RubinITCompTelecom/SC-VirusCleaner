@@ -364,6 +364,12 @@ try {
         $htmlText -notmatch 'Files that look like ScreenConnect and need a manual check'
     )
 
+    $ambiguous = @{ScreenConnect=@{Instances=@();ProcessLineage=@(@{RootSource='ClickOnceHost';Name='OtherApp.exe';InstanceKey='clickonce:dfsvc'})}}
+    $ambiguous | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $findingsWithLineage -Encoding UTF8
+    & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $reportScript -FindingsJson $findingsWithLineage -OutputPath $htmlWith | Out-Null
+    $uncertain = [IO.File]::ReadAllText($htmlWith)
+    Check 'shared host children are unconfirmed' ($uncertain -match 'OtherApp.exe' -and $uncertain -match 'Unconfirmed ClickOnce' -and $uncertain -notmatch 'Running child processes under ScreenConnect|What was done through it|Instance: clickonce')
+    $baseDoc | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $findingsWithLineage -Encoding UTF8
     # Backward compatibility: old findings.json without ProcessLineage still renders cleanly
     & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $reportScript -FindingsJson $findingsWithoutLineage -OutputPath $htmlWithout | Out-Null
     Check 'New-InvestigationReport.ps1 still succeeds without ProcessLineage field' ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $htmlWithout))

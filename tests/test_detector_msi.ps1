@@ -13,6 +13,7 @@ function Get-NetTCPConnection {}
 function Test-Path { param($LiteralPath) return $LiteralPath -like '*Installer*' -or $LiteralPath -like 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' }
 function Get-ChildItem {
     param($LiteralPath)
+    $script:queries++
     if ($missing) { throw 'inaccessible' }
     if ($LiteralPath -like '*Uninstall') { $names = 'blank','visible','empty' }
     else { $names = 'past','live','unrelated' }
@@ -30,6 +31,9 @@ function Get-ItemProperty {
         default { [pscustomobject]@{ ProductName = 'Other' } }
     }
 }
+$script:queries = 0
+$expired = Find-ScInstallerDatabase -Instances @() -BudgetSeconds 0
+if ($script:queries -or -not $expired.Coverage.Truncated) { throw 'Expired budget still queried registry' }
 $entries = @(Get-AllUninstallEntries -Profiles @())
 if ($entries.Count -ne 2 -or $entries[0].KeyName -ne 'blank') { throw 'Keep useful blank-name entries for metadata review' }
 $target = @{ uninstallPatterns = @('ScreenConnect*'); pathPatterns = @() }

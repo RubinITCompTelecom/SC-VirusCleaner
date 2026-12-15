@@ -848,9 +848,13 @@ function Show-Findings {
             [void]$ui.CardsHost.Children.Add($it)
         }
     }
-    if ($view.CampaignMatchCount -gt 0) {
+    $alerts = @(
+        if ($view.SignatureMismatchCount -gt 0) { "ScreenConnect signature hash mismatches: $($view.SignatureMismatchCount)." }
+        if ($view.CampaignMatchCount -gt 0) { "ScreenConnect campaign matches: $($view.CampaignMatchCount)." }
+    )
+    foreach ($alert in $alerts) {
         $cm = New-Object System.Windows.Controls.TextBlock
-        $cm.Text = 'Known ScreenConnect campaign (SCKit / RelayTrap): ' + $view.CampaignMatchCount + ' match(es). See the report. Do not connect to this PC through ScreenConnect.'
+        $cm.Text = $alert + ' See the report. Do not connect to this PC through ScreenConnect.'
         $cm.TextWrapping = 'Wrap'; $cm.Foreground = Get-Brush 'DangerFg'; $cm.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
         [void]$ui.CardsHost.Children.Add($cm)
     }

@@ -118,6 +118,21 @@ try {
     }
     function New-Ev { param($Msg, $ProcId = 4242, $Path = '') [pscustomobject]@{ Message = $Msg; ProcessId = $ProcId; TimeCreated = [datetime]'2026-11-11T18:00:00Z'; Properties = @($null, $null, $null, $null, [pscustomobject]@{ Value = $Path }) } }
 
+    & {
+        function Test-Path { param($LiteralPath) $LiteralPath -like '*PortProxy' }
+        function Get-ChildItem {
+            param($LiteralPath,[switch]$Recurse)
+            if ($LiteralPath -notlike '*PortProxy') { return }
+            $rule = [pscustomobject]@{PSChildName='fixture'}
+            $rule | Add-Member ScriptMethod GetValueNames { 'localhost/80' }
+            $rule | Add-Member ScriptMethod GetValue { '203.0.113.5/443' }
+            $rule
+        }
+        $lists = @(@{name='Other'},@{name='Hit';relayIps=@('203.0.113.5')})
+        $multi = Invoke-ScCampaignCheck -Indicators $lists -Processes @() -ServiceInstallEvents @() -ToolDir $repoRoot
+        $rules = @($multi.Findings | Where-Object Kind -eq 'Port forwarding rule')
+        if ($rules.Count -ne 1 -or $rules[0].Level -ne 'High' -or $rules[0].Detail -notlike '*Hit*') { throw 'Port rule attribution failed' }
+    }
     $clean = Invoke-ScCampaignCheck -Indicators $ind -Processes @() -ServiceInstallEvents @() -ToolDir $repoRoot
     $cleanHits = @($clean.Findings | Where-Object { $_.Level -ne 'Info' })
     Check 'clean fake PC: no findings' ($cleanHits.Count -eq 0)

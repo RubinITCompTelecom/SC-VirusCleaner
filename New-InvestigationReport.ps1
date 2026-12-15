@@ -815,9 +815,23 @@ if ($scActivityEvents.Count -gt 0) {
 "@
 }
 
-if ($scProcessLineage.Count -gt 0) {
+$clickChildren = @($scProcessLineage | Where-Object { (Get-Prop $_ 'RootSource') -eq 'ClickOnceHost' })
+$scProcessLineage = @($scProcessLineage | Where-Object { (Get-Prop $_ 'RootSource') -ne 'ClickOnceHost' })
+foreach ($sharedHost in $false,$true) {
+    if ($sharedHost) {
+        $rows = $clickChildren
+        $sectionId = 'clickonce-lineage'
+        $heading = 'Unconfirmed ClickOnce activity'
+        $description = 'The ClickOnce host can run unrelated applications. These processes cannot be attributed to ScreenConnect.'
+    } else {
+        $rows = $scProcessLineage
+        $sectionId = 'screenconnect-lineage'
+        $heading = 'What was done through it'
+        $description = 'Child processes under matched ScreenConnect processes at scan time.'
+    }
+    if (-not $rows.Count) { continue }
     $plRows = ''
-    foreach ($pl in $scProcessLineage) {
+    foreach ($pl in $rows) {
         $depthVal = Get-Prop $pl 'Depth'
         $levelLabel = if ($null -ne $depthVal -and [string]$depthVal -ne '') { 'L' + [string]$depthVal } else { '-' }
         $isShellVal = Get-Prop $pl 'IsShellOrScriptHost'
@@ -834,14 +848,14 @@ if ($scProcessLineage.Count -gt 0) {
         $parentId   = Get-Prop $pl 'ParentProcessId'
         $instKey    = [string](Get-Prop $pl 'InstanceKey')
         $parentCell = if ($parentId) { (Fmt $parentName) + " <span class='muted'>(PID $(Fmt $parentId))</span>" } else { Fmt $parentName }
-        if ($instKey) { $parentCell += "<br><span class='muted'>Instance: $(Fmt $instKey)</span>" }
+        if ($instKey -and -not $sharedHost) { $parentCell += "<br><span class='muted'>Instance: $(Fmt $instKey)</span>" }
 
         $plRows += "<tr><td>$(Fmt $levelLabel)</td><td>$flagCell</td><td class='mono'>$procCell</td><td class='mono'>$parentCell</td><td>$(Fmt (Get-Prop $pl 'StartedUtc'))</td><td class='mono'>$(Fmt (Get-Prop $pl 'CommandLine'))</td><td class='mono'>$(Fmt (Get-Prop $pl 'ExecutablePath'))</td></tr>`n"
     }
     $scSectionHtml += @"
-<section id='screenconnect-lineage'><h2>What was done through it</h2>
-<h3>Running child processes ($($scProcessLineage.Count))</h3>
-<p class='muted'>Point-in-time view of child processes (up to 3 levels deep) running under matched ScreenConnect processes when this scan ran. Commands that finished before the scan are not shown here. Local report only - excluded from shared copies.</p>
+<section id='$sectionId'><h2>$heading</h2>
+<h3>Running child processes ($($rows.Count))</h3>
+<p class='muted'>$description Point-in-time view, up to 3 levels deep. Commands that finished before the scan are not shown here. Local report only - excluded from shared copies.</p>
 <div class="table-scroll">
 <table class="data-table">
   <thead><tr><th>Level</th><th>Flag</th><th>Process</th><th>Parent / Instance</th><th>Started (UTC)</th><th>Command line</th><th>Path</th></tr></thead>
@@ -1600,7 +1614,7 @@ if ($qsDiffVerdict -eq 'RESURRECTION') {
 } elseif ($qsKept.Count -gt 0 -and $qsActive.Count -eq 0) {
     $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect is installed and was kept as legitimate.'
 } elseif ($scReviewFindings.Count -gt 0 -or $scInstallerFiles.Count -gt 0 -or $qsCampaignHigh.Count -gt 0) {
-    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'No installed ScreenConnect, but some files need a look.'
+    $qsVerdictClass = 'qs-warn'; $qsVerdict = 'No installed ScreenConnect, but some findings need a look.'
 } elseif ($null -eq $scResult) {
     $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect was not part of this scan.'
 }
@@ -1617,6 +1631,7 @@ if ($null -ne $scResult) {
     if ($qsReviewFiles.Count) { $qsFound += ('<li>Files that look like ScreenConnect and need a manual check: <strong>' + $qsReviewFiles.Count + '</strong></li>') }
     if ($qsReviewRegistry.Count) { $qsFound += ('<li>Registry records to review: <strong>' + $qsReviewRegistry.Count + '</strong></li>') }
     if ($qsOtherReviewCount) { $qsFound += ('<li>Other findings to review: <strong>' + $qsOtherReviewCount + '</strong></li>') }
+    if ($clickChildren.Count) { $qsFound += ('<li>Unconfirmed ClickOnce activity (shared host): ' + $clickChildren.Count + '</li>') }
     if ($scProcessLineage.Count -gt 0) {
         $qsShellCount = @($scProcessLineage | Where-Object { (Get-Prop $_ 'IsShellOrScriptHost') -eq $true -or [string](Get-Prop $_ 'IsShellOrScriptHost') -eq 'True' }).Count
         $qsShellNote = if ($qsShellCount -gt 0) { ' (' + $qsShellCount + ' shell/script host)' } else { '' }

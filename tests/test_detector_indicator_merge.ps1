@@ -12,6 +12,11 @@ function Write-Log { param($Message,$Color) }
 $file = [IO.Path]::GetTempFileName()
 try {
     $base = @(Get-ScIndicators)[0]
+    [IO.File]::WriteAllText($file, '{"rogueClientIds":["0123456789abcdef"]}')
+    if (@(Get-ScIndicators $file).Count -ne 2) { throw 'Unnamed legacy list rejected' }
+    [IO.File]::WriteAllText($file, '{"schema":2,"campaigns":[{"name":"Values","source":"https://example.org","relayHosts":["test.invalid"]}]}')
+    $reserved = @(Get-ScIndicators $file)
+    if ($reserved.Count -ne 2 -or $reserved.name -notcontains $base.name) { throw 'Dictionary key hid built-in campaign' }
     $extra = @{name='Fixture'; source='https://example.org/advisory'; asOf='2026-01-01'; rogueClientIds=@('aaaaaaaaaaaaaaaa')}
     [IO.File]::WriteAllText($file, ($extra | ConvertTo-Json))
     $legacy = @(Get-ScIndicators $file)

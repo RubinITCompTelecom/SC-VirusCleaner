@@ -98,6 +98,11 @@ try {
         $orphan.Instances[0].RelayHost -eq 'relay.example.com' -and $null -eq $orphan.Instances[0].File)
     [IO.File]::WriteAllBytes((Join-Path $secondary 'large.config'), (New-Object byte[] 1MB))
     Check 'byte budget shared across roots' ((Invoke-ScreenConnectModule @fixture -Target $twoRoots).Instances[0].ConfigFiles.Count -eq 2)
+    $padding = Join-Path $primary 'a.config'
+    [IO.File]::WriteAllBytes($padding, (New-Object byte[] 1MB))
+    $limited = Invoke-ScreenConnectModule @fixture -Target $twoRoots
+    Check 'config limit keeps user configs and records skipped files' ($limited.Instances[0].RelayHost -eq 'relay.example.com' -and $limited.ParseIssues.Issue -match 'config limit')
+    Remove-Item -LiteralPath $padding
     1..24 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $secondary "$_.config"), 'x') }
     Check '20 config limit shared across roots' ((Invoke-ScreenConnectModule @fixture -Target $twoRoots).Instances[0].ConfigFiles.Count -eq 20)
     $exePath = Join-Path $renamedDir 'updhelper.exe'
