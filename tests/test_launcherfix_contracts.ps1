@@ -27,7 +27,23 @@ Check ($gui.Contains('Failed = 5; Resurrection = 4; Warn = 3; Cancelled = 2; Don
 Check ($gui.Contains('elseif ($script:ShareSkipped)')) 'GUI reports skipped upload for either share step'
 Check ($gui.Contains('Staging incomplete. Missing:')) 'GUI stage banner names missing tools'
 Check ($pre.Contains('& $ScriptPath -Verify -Quiet | Out-Null') -and $pre.Contains('$rc = $LASTEXITCODE')) 'preflight verification uses child exit code only'
-Check ($sc.Contains('$ScriptVersion = ''1.8.13-beta.8''')) 'sc-cleanup version matches VERSION'
+Check ($sc.Contains("Join-Path `$PSScriptRoot 'VERSION'")) 'sc-cleanup reads the package version'
+$ast = [Management.Automation.Language.Parser]::ParseInput($gui,[ref]$null,[ref]$null)
+$fn = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-NewerGuiRelease'}, $true)
+if (-not $fn) { throw 'Missing GUI version comparison' }
+. ([scriptblock]::Create($fn.Extent.Text))
+foreach ($case in @(
+    @('1.8.13-beta.13','1.8.13-beta.9',$false),
+    @('1.8.13-beta.9','1.8.13-beta.13',$true),
+    @('1.8.13-beta.13','1.8.13-beta.13',$false),
+    @('1.8.13-beta.13','1.8.13',$true),
+    @('1.8.13','1.8.13-beta.14',$false),
+    @('1.8.13','1.8.14-beta.1',$true),
+    @('1.8.13','1.8.12',$false),
+    @('1.8.13','malformed',$false)
+)) {
+    Check ((Test-NewerGuiRelease $case[0] $case[1]) -eq $case[2]) ("Version comparison: " + ($case -join ' '))
+}
 if ($fail.Count) { exit 1 }
 Write-Host 'Launcher/gui fix contract checks passed.' -ForegroundColor Green
 exit 0

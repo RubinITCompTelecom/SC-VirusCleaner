@@ -49,6 +49,8 @@ def verify(path, version, commit):
         members = {n[len(FILES):]: data for n, data in package.items() if n.startswith(FILES)}
 
         required = {
+            "detect-remote-access.ps1", "remove-screenconnect.ps1", "install-latest.ps1",
+            "targets.json", "microbin-url.txt",
             "VERSION", "BUILD-INFO.txt", "SHA256SUMS.txt", "START-HERE.bat",
             "sc-cleanup.ps1", "Invoke-PersistenceScan.ps1", "Invoke-PersistenceInventoryWorker.ps1",
             "Show-PersistenceReview.ps1",

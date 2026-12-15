@@ -995,11 +995,30 @@ function Complete-Review {
 }
 
 # ---- get the latest version ----------------------------------------------------------------------
-# The header button asks GitHub for the newest release. When it differs from this copy, it runs the
+# The header button asks GitHub for the newest release. When it is newer than this copy, it runs the
 # bundled install-latest.ps1 in its own console window: that script downloads the release zip, checks
 # its SHA-256 digest, unpacks it to Desktop\SC-VirusCleaner\<version> and opens it. This window stays
 # open, and nothing on the PC itself is changed.
 $script:UpdateRepo = 'pupontech/SC-VirusCleaner'
+
+function Test-NewerGuiRelease {
+    param([string]$Current, [string]$Candidate)
+    # Only offer upgrades for recognized release tags. Local builds may be ahead of GitHub.
+    $ranks = @{ alpha = 1; beta = 2; rc = 3; '' = 4 }
+    $versions = @()
+    foreach ($tag in $Current, $Candidate) {
+        if ($tag -notmatch '^([0-9]+\.[0-9]+\.[0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?$') { return $false }
+        $core = [version]'0.0'
+        $number = 0
+        if (-not [version]::TryParse($Matches[1], [ref]$core)) { return $false }
+        if ($Matches[3] -and -not [int]::TryParse($Matches[3], [ref]$number)) { return $false }
+        $versions += [pscustomobject]@{ Core = $core; Rank = $ranks[[string]$Matches[2]]; Number = $number }
+    }
+    foreach ($field in 'Core','Rank','Number') {
+        if ($versions[1].$field -ne $versions[0].$field) { return $versions[1].$field -gt $versions[0].$field }
+    }
+    return $false
+}
 
 function Invoke-ToolUpdate {
     if ($script:InDialog) { return }
@@ -1025,9 +1044,10 @@ function Invoke-ToolUpdate {
         [void](Show-Dialog -Id 'UpdateOffline' -Title 'Get latest version' -Message 'Could not reach GitHub to check for a newer version. This PC may be offline (expected during Part 2, Offline). Try again once it is online.' -Detail $err -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
         return
     }
-    if ($latest -eq $script:Version) {
-        Add-ConsoleNote ('Get latest version: v' + $script:Version + ' is already the newest release.')
-        [void](Show-Dialog -Id 'UpdateCurrent' -Title 'Get latest version' -Message ('You already have the newest version (v' + $script:Version + ').') -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
+    if (-not (Test-NewerGuiRelease $script:Version $latest)) {
+        $note = "No newer version confirmed. This copy is v$script:Version. GitHub lists v$latest."
+        Add-ConsoleNote $note
+        [void](Show-Dialog -Id 'UpdateCurrent' -Title 'Get latest version' -Message $note -Buttons @(@{ Text = 'OK'; Value = 'ok' }))
         return
     }
     $r = Show-Dialog -Id 'UpdateConfirm' -Title 'Get latest version' `

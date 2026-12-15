@@ -67,7 +67,8 @@ if (($ResetLocalGpo -or $AllowManagedDevice) -and -not $RepairPowerOptions) {
 # -----------------------------------------------------------------------------
 # Constants & script metadata
 # -----------------------------------------------------------------------------
-$ScriptVersion = '1.8.13-beta.10'
+$ScriptVersion = 'dev'
+try { $ScriptVersion = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim() } catch { }
 $ScriptName = 'sc-cleanup.ps1'
 $PipelineStages = @(
     @{ Id = 0; Name = 'Preflight';            SkipFlag = '' },
