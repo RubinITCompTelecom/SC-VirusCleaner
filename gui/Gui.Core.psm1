@@ -1005,6 +1005,7 @@ function Get-GuiFindingsView {
         Instances = @(); ManualReviewInstances = @(); InstallerFiles = @(); OtherTargets = @()
         ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0; SignatureMismatchCount = 0
         ReviewFindingsCount = 0; ActivityEventCount = 0
+        DisguisedHighCount = 0; DisguisedReviewCount = 0; DisguisedAgents = @(); LeftoverItems = @()
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1038,6 +1039,16 @@ function Get-GuiFindingsView {
         [void]$files.Add([pscustomobject]@{ Number = ($i + 1); Path = $(if ($fp) { $fp } else { '(no path recorded)' }) })
     }
     $view.InstallerFiles = @($files)
+    # Leftover remote-tool folders, numbered after the installer files: Invoke-ReviewAndRemove.ps1
+    # prints them in that same list, so "y skip N" names the right folder.
+    $leftItems = @(ConvertTo-GuiItems (Get-GuiProp $f 'LeftoverItems'))
+    $lefts = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $leftItems.Count; $i++) {
+        $lp = [string](Get-GuiProp $leftItems[$i] 'Path')
+        [void]$lefts.Add([pscustomobject]@{ Number = ($fileItems.Count + $i + 1); Path = $(if ($lp) { $lp } else { '(no path recorded)' })
+                Product = [string](Get-GuiProp $leftItems[$i] 'Product'); Reason = [string](Get-GuiProp $leftItems[$i] 'Reason') })
+    }
+    $view.LeftoverItems = @($lefts)
 
     $items = New-Object System.Collections.ArrayList
     $manualItems = New-Object System.Collections.ArrayList
@@ -1093,6 +1104,21 @@ function Get-GuiFindingsView {
                 Hits = @($hits | ForEach-Object { ([string](Get-GuiProp $_ 'Kind') + ' ' + [string](Get-GuiProp $_ 'Name') + ' ' + [string](Get-GuiProp $_ 'Path')).Trim() }) })
     }
     $view.OtherTargets = @($others.ToArray())
+
+    # Hidden or disguised remote-management agents (any product, found by what the
+    # service runs, where from, and where it reports to). Shown as plain facts.
+    $dis = New-Object System.Collections.ArrayList
+    foreach ($d in @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'DisguisedAgents') 'Findings'))) {
+        $lvl = [string](Get-GuiProp $d 'Level')
+        if ($lvl -eq 'High') { $view.DisguisedHighCount++ } else { $view.DisguisedReviewCount++ }
+        $srv = Get-GuiProp $d 'Server'
+        [void]$dis.Add([pscustomobject]@{
+                Level = $lvl; Kind = [string](Get-GuiProp $d 'Kind')
+                ServiceName = [string](Get-GuiProp $d 'ServiceName'); Path = [string](Get-GuiProp $d 'Path')
+                Server = $(if ($srv) { [string](Get-GuiProp $srv 'ServerName') } else { '' })
+            })
+    }
+    $view.DisguisedAgents = @($dis.ToArray())
     return $view
 }
 

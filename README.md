@@ -378,8 +378,13 @@ is not removed automatically: remove it by hand.
 - **The scanners are for the other malware** that came along. They do not replace the ScreenConnect step.
 - **Removing the agent does not undo the access.** Passwords, browser sessions, mail rules and new
   accounts may be compromised; the report ends with a credential-reset checklist for that reason.
-- **Other remote tools** (AnyDesk, TeamViewer, RustDesk and 11 more) are detected and listed, not
-  removed. Turn them on in `files\targets.json`.
+- **Other remote tools** (AnyDesk, TeamViewer, RustDesk and 12 more) are detected and listed, not
+  removed. Turn them on in `files\targets.json`. A tool's leftover data folder in a user profile
+  (for example `AppData\Roaming\AnyDesk`) with nothing installed or running behind it is offered for
+  quarantine with the installer files, and so are leftover ScreenConnect ClickOnce client folders.
+- **Hidden remote-management agents** are checked on every run: a ManageEngine Endpoint Central agent
+  under any service name (with the server it reports to), and any service that pretends to be part of
+  Windows. They are reported, never removed: a High finding means the PC should be wiped and reinstalled.
 
 ### Console launchers
 

@@ -590,7 +590,10 @@ function Get-InstallerFileChecks {
     # One tick box per ScreenConnect installer file, all ticked (= quarantine). Key = the file's number in
     # the findings list, which is the number Invoke-ReviewAndRemove.ps1 expects after "y skip".
     param($View)
-    return @(@($View.InstallerFiles) | ForEach-Object { [pscustomobject]@{ Key = ('InstallerFile' + $_.Number); Text = $_.Path; Checked = $true; Number = $_.Number } })
+    $checks = @(@($View.InstallerFiles) | ForEach-Object { [pscustomobject]@{ Key = ('InstallerFile' + $_.Number); Text = $_.Path; Checked = $true; Number = $_.Number } })
+    # Leftover folders follow, with the numbers the review prints after the installer files.
+    $checks += @(@(if ($View -and $View.PSObject.Properties['LeftoverItems']) { $View.LeftoverItems }) | ForEach-Object { [pscustomobject]@{ Key = ('Leftover' + $_.Number); Text = ($_.Path + $(if ($_.Product) { '  (' + $_.Product + ' leftover folder)' } else { '' })); Checked = $true; Number = $_.Number } })
+    return $checks
 }
 
 function Get-RemoveConfirmAnswer {
@@ -649,11 +652,12 @@ function Resolve-Prompt {
                 $decline = @{ Text = 'Skip removal'; Value = 'cancel' }
                 if ($planText) { $msg += 'ScreenConnect will be removed from this PC for the instances marked REMOVE below. Instances marked KEEP are not touched.' }
             }
-            if ($fileChecks.Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
+            if (@($view.InstallerFiles).Count -gt 0) { $msg += 'Ticked ScreenConnect installer files are moved to quarantine. Untick a file to leave it where it is.' }
+            if (@(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems }).Count -gt 0) { $msg += 'Ticked leftover remote-tool folders (nothing installed or running from them) are moved to quarantine. Untick one to leave it.' }
             $msg += 'Files are quarantined, never deleted.'
             $r = Show-Dialog -Id 'RemoveConfirm' -Title $title `
                 -Message (($msg -join ' ') + "`r`n`r`nClick " + $approve.Text + ' to confirm.') `
-                -Detail $planText -Checks $fileChecks -ChecksLabel $(if ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
+                -Detail $planText -Checks $fileChecks -ChecksLabel $(if (@(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems }).Count -gt 0) { 'Installer files and leftover folders (ticked = quarantine):' } elseif ($fileChecks.Count -gt 0) { 'Installer files in user folders (ticked = quarantine):' } else { '' }) `
                 -Buttons @($approve, $decline)
             if ($filesOnly -and $r -and $r.Value -eq 'skip') {
                 # Record the keep decision without authorizing removal, even if the engine sees different targets.
@@ -848,6 +852,17 @@ function Show-Findings {
             [void]$ui.CardsHost.Children.Add($it)
         }
     }
+    if (@(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems }).Count -gt 0) {
+        $lh = New-Object System.Windows.Controls.TextBlock
+        $lh.Text = 'Leftover remote-tool folders: ' + @(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems }).Count + ' (nothing installed or running from them; you choose which ones to quarantine when you confirm)'
+        $lh.FontWeight = 'SemiBold'; $lh.TextWrapping = 'Wrap'; $lh.Margin = New-Object System.Windows.Thickness(0, 6, 0, 4)
+        [void]$ui.CardsHost.Children.Add($lh)
+        foreach ($p in @(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems })) {
+            $lt = New-Object System.Windows.Controls.TextBlock
+            $lt.Text = $p.Path + $(if ($p.Product) { '  (' + $p.Product + ')' } else { '' }); $lt.TextWrapping = 'Wrap'; $lt.Foreground = Get-Brush 'Muted'; $lt.Margin = New-Object System.Windows.Thickness(12, 0, 0, 2)
+            [void]$ui.CardsHost.Children.Add($lt)
+        }
+    }
     $alerts = @(
         if ($view.SignatureMismatchCount -gt 0) { "ScreenConnect signature hash mismatches: $($view.SignatureMismatchCount)." }
         if ($view.CampaignMatchCount -gt 0) { "ScreenConnect campaign matches: $($view.CampaignMatchCount)." }
@@ -857,6 +872,18 @@ function Show-Findings {
         $cm.Text = $alert + ' See the report. Do not connect to this PC through ScreenConnect.'
         $cm.TextWrapping = 'Wrap'; $cm.Foreground = Get-Brush 'DangerFg'; $cm.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
         [void]$ui.CardsHost.Children.Add($cm)
+    }
+    foreach ($da in @(if ($view -and $view.PSObject.Properties['DisguisedAgents']) { $view.DisguisedAgents })) {
+        $dt = New-Object System.Windows.Controls.TextBlock
+        $what = if ($da.Kind -eq 'ManageEngineAgent') { 'ManageEngine remote-management agent' } else { 'Service pretending to be part of Windows' }
+        $dt.Text = $(if ($da.Level -eq 'High') { 'HIDDEN REMOTE CONTROL: ' } else { 'Check with the customer: ' }) + $what +
+            $(if ($da.ServiceName) { " (service '" + $da.ServiceName + "')" } else { '' }) +
+            $(if ($da.Server) { ', reports to ' + $da.Server } else { '' }) +
+            $(if ($da.Level -eq 'High') { '. Not removed by this tool: do not trust this PC. Wipe and reinstall Windows; see the report.' } else { '. Not removed by this tool; see the report.' })
+        $dt.TextWrapping = 'Wrap'; $dt.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
+        $dt.Foreground = Get-Brush $(if ($da.Level -eq 'High') { 'DangerFg' } else { 'Muted' })
+        if ($da.Level -eq 'High') { $dt.FontWeight = 'SemiBold' }
+        [void]$ui.CardsHost.Children.Add($dt)
     }
     if ($view.ParseIssueCount -gt 0) {
         $pi = New-Object System.Windows.Controls.TextBlock
@@ -929,7 +956,7 @@ function Resolve-Ask {
                 Set-GuiAnswer -Session $sess -Ask 'KeepSelection' -Values @{ KeepIdentifiers = @() }
                 return $true
             }
-            $script:ReviewHasInstallers = @($view.InstallerFiles).Count -gt 0
+            $script:ReviewHasInstallers = (@($view.InstallerFiles).Count + @(if ($view -and $view.PSObject.Properties['LeftoverItems']) { $view.LeftoverItems }).Count) -gt 0
             [void](Show-Findings -Choose)
             $ui.StatusTitle.Text = 'Step ' + $A.StepId + ': ' + $A.Title + ' - choose what to keep'
             $ui.StatusDetail.Text = 'Nothing has been removed. The run waits here for you.'

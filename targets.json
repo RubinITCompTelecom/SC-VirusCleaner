@@ -158,6 +158,16 @@
       "processPatterns":   ["winvnc*", "tvnserver*", "vncserver*"],
       "pathPatterns":      ["%ProgramFiles%\\uvnc*", "%ProgramFiles%\\TightVNC*", "%ProgramFiles%\\RealVNC*", "%ProgramFiles(x86)%\\uvnc*", "%ProgramFiles(x86)%\\TightVNC*", "%ProgramFiles(x86)%\\RealVNC*"],
       "uninstallPatterns": ["*VNC*"]
+    },
+    {
+      "id": "manageengine",
+      "name": "ManageEngine Endpoint Central (UEMS / Desktop Central)",
+      "enabled": false,
+      "deep": false,
+      "servicePatterns":   ["ManageEngine*", "DesktopCentral*", "UEMS*", "ME_*Agent*"],
+      "processPatterns":   ["dcagentservice*", "dcagenttrayicon*", "DCProcessMonitor*", "dcondemand*", "dcprocmon*"],
+      "pathPatterns":      ["%ProgramFiles(x86)%\\ManageEngine*", "%ProgramFiles%\\ManageEngine*", "%ProgramFiles(x86)%\\DesktopCentral_Agent*", "%ProgramFiles%\\DesktopCentral_Agent*"],
+      "uninstallPatterns": ["ManageEngine*", "*Endpoint Central*", "*Desktop Central*", "*UEMS*Agent*"]
     }
   ]
 }

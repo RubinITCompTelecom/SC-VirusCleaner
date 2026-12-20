@@ -208,6 +208,10 @@ $targetsSelected = @(Get-Items (Get-Prop $findings 'TargetsSelected'))
 $eventLogError   = Get-Prop $findings 'EventLogError'
 $scResult        = Get-Prop $findings 'ScreenConnect'
 $otherTargets    = @(Get-Items (Get-Prop $findings 'OtherTargets'))
+$disguisedData   = Get-Prop $findings 'DisguisedAgents'
+$disguisedFindings = @(Get-Items (Get-Prop $disguisedData 'Findings'))
+$disguisedHigh   = @($disguisedFindings | Where-Object { [string](Get-Prop $_ 'Level') -eq 'High' })
+$leftoverFolders = @(Get-Items (Get-Prop $findings 'LeftoverItems'))
 
 $removalEntries = @()
 $removalManifestError = $null
@@ -1165,6 +1169,71 @@ if ($DiffPath -or $diffError) {
 }
 
 # ---------------------------------------------------------------------------
+# Hidden or disguised remote-management agents (detector DisguisedAgents)
+# ---------------------------------------------------------------------------
+
+$disguisedSectionHtml = ''
+if ($null -ne $disguisedData) {
+    $dCov = Get-Prop $disguisedData 'Coverage'
+    $dErr = [string](Get-Prop $dCov 'Error')
+    if ($disguisedFindings.Count -eq 0) {
+        $dParts = "<p class='ok-line'>None found. No service pretends to be part of Windows, and no ManageEngine Endpoint Central agent is installed.</p>"
+    } else {
+        $dParts = "<p class='warn-line'>These are remote-management programs: whoever runs their server can see and control this PC, run commands and install software. They are not removed automatically, because the customer's own IT may use the same product.</p>"
+        foreach ($f in $disguisedFindings) {
+            $lvl = [string](Get-Prop $f 'Level')
+            $badge = if ($lvl -eq 'High') { "<span class='badge badge-high'>FOUND</span>" } else { "<span class='badge badge-medium'>CHECK</span>" }
+            $kind = [string](Get-Prop $f 'Kind')
+            $title = if ($kind -eq 'ManageEngineAgent') { 'ManageEngine Endpoint Central agent' } else { 'Service pretending to be part of Windows' }
+            $rows = ''
+            foreach ($pair in @(
+                @('Service', (Get-Prop $f 'ServiceName')), @('Display name', (Get-Prop $f 'DisplayName')), @('Description', (Get-Prop $f 'Description')),
+                @('State', ([string](Get-Prop $f 'State') + ' / ' + [string](Get-Prop $f 'StartMode') + ' / runs as ' + [string](Get-Prop $f 'RunsAs'))),
+                @('Program', (Get-Prop $f 'Path')),
+                @('Signature', ([string](Get-Prop $f 'SignatureStatus') + $(if (Get-Prop $f 'SignerSubject') { ' - ' + [string](Get-Prop $f 'SignerSubject') } else { '' }))),
+                @('SHA-256', (Get-Prop $f 'Sha256')))) {
+                if ([string]::IsNullOrWhiteSpace(([string]$pair[1]).Trim(' /'))) { continue }
+                $rows += Row $pair[0] $pair[1]
+            }
+            $srv = Get-Prop $f 'Server'
+            if ($null -ne $srv) {
+                $addr = @(@((Get-Prop $srv 'ServerName'), (Get-Prop $srv 'ServerAddress'), (Get-Prop $srv 'ServerAddress2'), (Get-Prop $srv 'LastServerUsed')) | Where-Object { $_ } | Select-Object -Unique)
+                $port = [string](Get-Prop $srv 'ServerPort')
+                if ($addr.Count -gt 0) { $rows += Row 'Reports to' (($addr -join ', ') + $(if ($port) { ' port ' + $port } else { '' })) }
+                foreach ($pair in @(
+                    @('Server PC name', (Get-Prop $srv 'ServerComputerName')), @('Edition', (Get-Prop $srv 'Edition')),
+                    @('Customer on that server', $(if ((Get-Prop $srv 'CustomerName') -or (Get-Prop $srv 'CustomerId')) { [string](Get-Prop $srv 'CustomerName') + ' (#' + [string](Get-Prop $srv 'CustomerId') + ')' } else { '' })),
+                    @('Installed (UTC)', (Get-Prop $srv 'InstalledUtc')), @('Last reached its server (UTC)', (Get-Prop $srv 'LastContactUtc')),
+                    @('Installed from', (Get-Prop $srv 'InstalledFrom')), @('Install folder', (Get-Prop $srv 'InstallDir')),
+                    @('Agent version', (Get-Prop $srv 'AgentVersion')), @('Registry', (Get-Prop $srv 'RegistryKey')))) {
+                    if ([string]::IsNullOrWhiteSpace([string]$pair[1])) { continue }
+                    $rows += Row $pair[0] $pair[1]
+                }
+            }
+            $why = @(Get-Items (Get-Prop $f 'Reasons'))
+            $whyHtml = if ($why.Count -gt 0) { '<ul>' + (($why | ForEach-Object { '<li>' + (Fmt $_) + '</li>' }) -join '') + '</ul>' } else { '' }
+            $dParts += "<div class='agent-card'><h3>$badge $(Fmt $title)</h3><div class='table-scroll'><table class='fact-table'>$rows</table></div><h4>Why</h4>$whyHtml<p><strong>What to do:</strong> $(Fmt (Get-Prop $f 'Advice'))</p></div>"
+        }
+    }
+    if ($dErr) { $dParts += "<p class='warn-line'>Not fully checked: $(Fmt $dErr)</p>" }
+    $dParts += "<p class='muted'>Checked: every service on the PC (name, folder and signature) and the ManageEngine agent's registry record. A real Windows service runs from the Windows folder or a Microsoft folder and is signed by Microsoft.</p>"
+    $disguisedSectionHtml = "<section id='disguised-agents'><h2>Hidden or disguised remote-management agents ($($disguisedFindings.Count))</h2>$dParts</section>"
+}
+
+# ---------------------------------------------------------------------------
+# Leftover remote-tool folders (detector LeftoverItems; quarantined at review)
+# ---------------------------------------------------------------------------
+
+$leftoverSectionHtml = ''
+if ($leftoverFolders.Count -gt 0) {
+    $rows = ''
+    foreach ($lf in $leftoverFolders) {
+        $rows += "<tr><td>$(Fmt (Get-Prop $lf 'Product'))</td><td>$(Fmt (Get-Prop $lf 'Path'))</td><td>$(Fmt (Get-Prop $lf 'Owner'))</td><td>$(Fmt (Get-Prop $lf 'Files'))</td><td>$(Fmt (Get-Prop $lf 'NewestFileUtc'))</td><td>$(Fmt (Get-Prop $lf 'Reason'))</td></tr>`n"
+    }
+    $leftoverSectionHtml = "<section id='leftover-folders'><h2>Leftover remote-tool folders ($($leftoverFolders.Count))</h2><p class='muted'>Folders a remote-access tool left in a user profile, with nothing installed or running from them. Part 2 (Offline) offers them for quarantine with the installer files (moved, never deleted); whether they were moved is under ""Removed and quarantined items"". An AnyDesk folder holds its connection log (connection_trace.txt), which shows who connected and when: the quarantine keeps it.</p><div class='table-scroll'><table class='data-table'><thead><tr><th>Tool</th><th>Folder</th><th>User</th><th>Files</th><th>Newest file (UTC)</th><th>Why</th></tr></thead><tbody>$rows</tbody></table></div></section>"
+}
+
+# ---------------------------------------------------------------------------
 # Known campaign check (detector CampaignCheck: SCKit / RelayTrap, 2026-11)
 # ---------------------------------------------------------------------------
 
@@ -1576,11 +1645,12 @@ $qsInstallerLeft = @($scInstallerFiles | Where-Object { $p = [string](Get-Prop $
 $qsReviewFiles = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('Installer','BinaryMetadata','SupportClient') })
 $qsReviewRegistry = @($scReviewFindings | Where-Object { (Get-Prop $_ 'Kind') -in @('RegistryService','UninstallMetadata','InstallerDatabase','SafeBootKey','ClickOnceRegistry') -or (Get-Prop $_ 'Source') -eq 'RunKey' })
 $qsOtherReviewCount = $scReviewFindings.Count - $qsReviewFiles.Count - $qsReviewRegistry.Count
-$qsReviewPaths = @($scReviewFindings | ForEach-Object { $p = [string](Get-Prop $_ 'Path'); if (-not $p) { $p = [string](Get-Prop $_ 'Identity') }; $r = [string](Get-Prop $_ 'Reason'); $p + $(if ($r) { ' (' + $r + ')' } else { '' }) })
+$qsLeftoverDirs = @($leftoverFolders | ForEach-Object { ([string](Get-Prop $_ 'Path')).TrimEnd([char]92) + '\' } | Where-Object { $_ -ne '\' })
+$qsReviewPaths = @($scReviewFindings | Where-Object { $rp = [string](Get-Prop $_ 'Path'); -not ($rp -and @($qsLeftoverDirs | Where-Object { $rp.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } | ForEach-Object { $p = [string](Get-Prop $_ 'Path'); if (-not $p) { $p = [string](Get-Prop $_ 'Identity') }; $r = [string](Get-Prop $_ 'Reason'); $p + $(if ($r) { ' (' + $r + ')' } else { '' }) })
 $qsCampaignHigh = @()
 if ($null -ne $campaign) { $qsCampaignHigh = @(Get-Items (Get-Prop $campaign 'Findings') | Where-Object { [string](Get-Prop $_ 'Level') -eq 'High' }) }
 $qsOtherNames = @($otherAgentGroups | Where-Object { @($_.Hits).Count -gt 0 } | ForEach-Object { [string]$_.Name + ' (' + @($_.Hits).Count + ')' })
-$qsThreats = 0; $qsScanLines = @(); $qsScansNotDone = @()
+$qsThreats = 0; $qsScanLines = @(); $qsScansNotDone = @(); $qsScansUnread = @()
 if ($ScannerSummary -and $scannerData) {
     foreach ($s in @($scannerData)) {
         if ($null -eq $s) { continue }
@@ -1590,9 +1660,11 @@ if ($ScannerSummary -and $scannerData) {
         if ($fp -and (Test-Path -LiteralPath $fp)) { try { $sf = (Get-Content -LiteralPath $fp -Raw -Encoding UTF8) | ConvertFrom-Json } catch { } }
         if (-not $sf) { $sf = Get-Prop $s 'Findings' }
         $tc = 0; if ($sf) { $tc = [int](Get-Prop $sf 'ThreatCount') }
+        $unread = ($sf -and ([string](Get-Prop $sf 'NotParseable') -eq 'True'))
         $qsThreats += $tc
-        $qsScanLines += ($sn + ': ' + $(if ($st) { $st } else { 'status unknown' }) + $(if ($tc -gt 0) { ', ' + $tc + ' threat(s)' } elseif ($st -eq 'Completed') { ', clean' } else { '' }))
+        $qsScanLines += ($sn + ': ' + $(if ($st) { $st } else { 'status unknown' }) + $(if ($tc -gt 0) { ', ' + $tc + ' threat(s)' } elseif ($unread) { ', results could not be read' } elseif ($st -eq 'Completed') { ', clean' } else { '' }))
         if ($st -ne 'Completed') { $qsScansNotDone += $sn }
+        elseif ($unread) { $qsScansUnread += $sn }
     }
 }
 $qsDiffVerdict = if ($diffData) { [string](Get-Prop $diffData 'Verdict' 'UNKNOWN') } elseif ($diffError) { 'UNAVAILABLE' } else { '' }
@@ -1601,6 +1673,8 @@ $qsDiffVerdict = if ($diffData) { [string](Get-Prop $diffData 'Verdict' 'UNKNOWN
 $qsVerdictClass = 'qs-ok'; $qsVerdict = 'No ScreenConnect found on this PC.'
 if ($qsDiffVerdict -eq 'RESURRECTION') {
     $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect came back after it was removed.'
+} elseif ($disguisedHigh.Count -gt 0) {
+    $qsVerdictClass = 'qs-danger'; $qsVerdict = 'A hidden remote-control program is on this PC. Do not trust this PC.'
 } elseif ($qsActive.Count -gt 0 -and -not $qsRemovalRan) {
     $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect is installed on this PC (' + $qsActive.Count + ' copy/copies, not removed in this run).'
 } elseif ($qsRemovalRan -and ($qsProblems.Count -gt 0 -or $qsUnverified.Count -gt 0)) {
@@ -1613,7 +1687,7 @@ if ($qsDiffVerdict -eq 'RESURRECTION') {
     $qsVerdictClass = 'qs-ok'; $qsVerdict = 'ScreenConnect was removed.'
 } elseif ($qsKept.Count -gt 0 -and $qsActive.Count -eq 0) {
     $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect is installed and was kept as legitimate.'
-} elseif ($scReviewFindings.Count -gt 0 -or $scInstallerFiles.Count -gt 0 -or $qsCampaignHigh.Count -gt 0) {
+} elseif ($scReviewFindings.Count -gt 0 -or $scInstallerFiles.Count -gt 0 -or $qsCampaignHigh.Count -gt 0 -or $disguisedFindings.Count -gt 0) {
     $qsVerdictClass = 'qs-warn'; $qsVerdict = 'No installed ScreenConnect, but some findings need a look.'
 } elseif ($null -eq $scResult) {
     $qsVerdictClass = 'qs-warn'; $qsVerdict = 'ScreenConnect was not part of this scan.'
@@ -1640,6 +1714,10 @@ if ($null -ne $scResult) {
     if ($scHistorical.Count -gt 0) { $qsFound += ('<li>Installed in the past, gone now: ' + $scHistorical.Count + ' install event(s)</li>') }
 }
 if ($qsCampaignHigh.Count -gt 0) { $qsFound += ('<li>Known attack campaign traces: <strong>' + $qsCampaignHigh.Count + '</strong></li>') }
+if ($null -ne $disguisedData) {
+    $qsFound += $(if ($disguisedFindings.Count -gt 0) { '<li>Hidden or disguised remote-management agents: <strong>' + $disguisedFindings.Count + '</strong>' + $(if ($disguisedHigh.Count -gt 0) { ' (' + $disguisedHigh.Count + ' look like an attacker''s)' } else { '' }) + '</li>' } else { '<li>Hidden or disguised remote-management agents: none</li>' })
+}
+if ($leftoverFolders.Count -gt 0) { $qsFound += ('<li>Leftover remote-tool folders (nothing installed or running): <strong>' + $leftoverFolders.Count + '</strong></li>') }
 $qsFound += $(if ($qsOtherNames.Count -gt 0) { '<li>Other remote-access tools: ' + (Fmt ($qsOtherNames -join ', ')) + '</li>' } else { '<li>Other remote-access tools: none</li>' })
 
 # What was done in this run.
@@ -1676,21 +1754,35 @@ if ($qsDiffVerdict -eq 'RESURRECTION') { $qsTodo += '<li><strong>Something put S
 if ($isAdmin -is [bool] -and -not $isAdmin) { $qsTodo += '<li>Run the scan again as administrator. This scan could not see everything.</li>' }
 if ($qsActive.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += '<li>Confirm each relay host above belongs to the client. If one does not, it is an intruder: run <strong>Part 2 (Offline)</strong> to remove it.</li>' }
 if ($scInstallerFiles.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += ('<li>' + $scInstallerFiles.Count + ' ScreenConnect installer file(s) are in user folders. <strong>Part 2 (Offline)</strong> offers to quarantine them; leave a file only if you know it is legitimate.</li>') }
+if ($leftoverFolders.Count -gt 0 -and -not $qsRemovalRan) { $qsTodo += ('<li>' + $leftoverFolders.Count + ' leftover remote-tool folder(s) are in user profiles. <strong>Part 2 (Offline)</strong> offers to quarantine them with the installer files.</li>') }
 if ($qsRenamed.Count -gt 0) { $qsTodo += ('<li>Remove the renamed copy by hand: stop and delete the service, end the process, quarantine the program:' + (Format-QsList $qsRenamed) + '</li>') }
 if ($qsReviewPaths.Count -gt 0) { $qsTodo += ('<li>Check these findings by hand (not removed automatically):' + (Format-QsList $qsReviewPaths) + '</li>') }
 if ($qsProblems.Count -gt 0) { $qsTodo += ('<li>' + $qsProblems.Count + ' removal step(s) did not work. See "Removed and quarantined items" below.</li>') }
 if ($qsUnverified.Count -gt 0) { $qsTodo += ('<li>' + $qsUnverified.Count + ' copy/copies could not be confirmed as ScreenConnect and were left installed. Check them by hand.</li>') }
 if ($qsDeferred.Count -gt 0 -and $qsResumed.Count -eq 0) { $qsTodo += '<li>Restart the PC. Some files were in use; the removal finishes by itself after the restart.</li>' }
 if ($qsCampaignHigh.Count -gt 0) { $qsTodo += '<li>Known attack campaign traces were found. Read "Known ScreenConnect campaign" below.</li>' }
+$qsTodoFirst = @()
+foreach ($df in $disguisedFindings) {
+    $dsrv = Get-Prop $df 'Server'
+    $dTo = if ($null -ne $dsrv) { [string](Get-Prop $dsrv 'ServerName') } else { '' }
+    $dName = [string](Get-Prop $df 'ServiceName'); if (-not $dName) { $dName = [string](Get-Prop $df 'Path') }
+    if ([string](Get-Prop $df 'Level') -eq 'High') {
+        $qsTodoFirst += ('<li><strong>A hidden remote-control program</strong> (' + (Fmt $dName) + $(if ($dTo) { ', reports to ' + (Fmt $dTo) } else { '' }) + ') gave someone full control of this PC. Do not trust this PC: back up the documents, wipe and reinstall Windows, and reset passwords from a clean device. See "Hidden or disguised remote-management agents" below.</li>')
+    } else {
+        $qsTodo += ('<li>Ask the customer whether their own IT manages this PC with ' + (Fmt $dName) + $(if ($dTo) { ' (server ' + (Fmt $dTo) + ')' } else { '' }) + '. If nobody does, treat it as an attacker''s.</li>')
+    }
+}
 if ($scParseIssues.Count -gt 0) { $qsTodo += ('<li>' + $scParseIssues.Count + ' item(s) could not be read fully. See "Parse problems" below.</li>') }
 if ($failedCoverage.Count -gt 0) { $qsTodo += ('<li>' + $failedCoverage.Count + ' check(s) could not run. See "Detection scan coverage" below.</li>') }
 if ($qsDiffVerdict -eq 'INCOMPLETE' -or $qsDiffVerdict -eq 'UNAVAILABLE') { $qsTodo += '<li>The before/after check is incomplete, so a clean result is not proven. See the snapshot diff below.</li>' }
 if ($qsThreats -gt 0) { $qsTodo += ('<li>The virus scans found ' + $qsThreats + ' threat(s). Check what each scanner did with them (below).</li>') }
+if ($qsScansUnread.Count -gt 0) { $qsTodo += ('<li>The results of ' + (Fmt ($qsScansUnread -join ', ')) + ' could not be read, so "no threats" is not proven. Open the scanner''s own report on the PC (KVRT: C:\KVRT_Data\Reports) and check what it found.</li>') }
 if ($qsScansNotDone.Count -gt 0) { $qsTodo += ('<li>These scans did not complete: ' + (Fmt ($qsScansNotDone -join ', ')) + '. Treat them as not done.</li>') }
 if ($ScannersSkipped -and $qsScanLines.Count -eq 0) { $qsTodo += '<li>No virus scan was done. Run <strong>Part 3 (Online)</strong> when the PC can go online.</li>' }
 if ($pStatus -and $persistenceData.Count -gt 0 -and $pStatus -notin @('Complete', 'Completed')) { $qsTodo += ('<li>The startup and persistence check is "' + (Fmt $pStatus) + '". See "Persistence review" below.</li>') }
 if ($AVUninstall -and $avData -and $avData.Results) { $qsTodo += '<li>Make sure the PC has working antivirus before you leave.</li>' }
 if ($qsRemovalRan -and $qsQuarantined.Count -gt 0) { $qsTodo += '<li>Reset the passwords that may have been exposed (checklist under "Removed and quarantined items").</li>' }
+$qsTodo = @($qsTodoFirst) + @($qsTodo)
 if ($qsTodo.Count -eq 0) { $qsTodo += '<li class="qs-none">Nothing else to do.</li>' }
 
 $quickSummaryHtml = @"
@@ -1732,7 +1824,9 @@ $persistenceSectionHtml
 $powerRepairSectionHtml
 $scSectionHtml
 $campaignSectionHtml
+$disguisedSectionHtml
 $otherSectionHtml
+$leftoverSectionHtml
 $avUninstallSectionHtml
 $scannerSectionHtml
 $removalSectionHtml

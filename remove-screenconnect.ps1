@@ -594,7 +594,17 @@ if ($installerFilesProp -and $null -ne $installerFilesProp.Value) {
     })
 }
 
-if ($scInstances.Count -eq 0 -and $plannedInstallerFiles.Count -eq 0) {
+# Leftover remote-tool folders the review approved (ScreenConnect ClickOnce
+# clients, other tools' data folders). Re-checked before each move.
+$leftoverItemsProp = $plan.PSObject.Properties['LeftoverItems']
+$plannedLeftoverItems = @()
+if ($leftoverItemsProp -and $null -ne $leftoverItemsProp.Value) {
+    $plannedLeftoverItems = @($leftoverItemsProp.Value | Where-Object {
+        $null -ne $_ -and -not ($_ -is [pscustomobject] -and @($_.PSObject.Properties).Count -eq 0)
+    })
+}
+
+if ($scInstances.Count -eq 0 -and $plannedInstallerFiles.Count -eq 0 -and $plannedLeftoverItems.Count -eq 0) {
     Write-Log "No ScreenConnect instances marked for removal in plan" 'Warn'
     exit 0
 }
@@ -602,6 +612,7 @@ if ($scInstances.Count -eq 0 -and $plannedInstallerFiles.Count -eq 0) {
 Write-Log "Plan decision: $($plan.Decision)"
 Write-Log "ScreenConnect instances to process: $($scInstances.Count)"
 Write-Log "ScreenConnect installer files to process: $($plannedInstallerFiles.Count)"
+Write-Log "Leftover folders to process: $($plannedLeftoverItems.Count)"
 
 # -----------------------------------------------------------------------------
 # FIX 1: per-entry product verification
@@ -2451,6 +2462,161 @@ function Invoke-InstallerFileQuarantine {
 }
 
 # -----------------------------------------------------------------------------
+# Leftover remote-tool folders: ScreenConnect ClickOnce client folders and
+# other tools' data folders in a user profile (for example AppData\Roaming\
+# AnyDesk) with nothing installed or running behind them. Same rule as the
+# installer files: the plan only SELECTS them, and each one is checked again
+# here, against rules of this script, right before it is moved to quarantine.
+# -----------------------------------------------------------------------------
+function Get-LeftoverProfileFolders {
+    # Every user profile folder on this PC (ProfileList), local drives only.
+    param([string]$ProfileListPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList')
+    $out = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $ProfileListPath)) { return @() }
+    foreach ($key in @(Get-ChildItem -LiteralPath $ProfileListPath -ErrorAction SilentlyContinue)) {
+        if ([string]$key.PSChildName -notmatch '^S-1-(5-21|12-1)-') { continue }
+        $img = $null
+        try { $img = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $key.PSPath -Name ProfileImagePath -ErrorAction Stop).ProfileImagePath) } catch { continue }
+        if ($img -match '^[A-Za-z]:\\') { [void]$out.Add($img.TrimEnd([char]92)) }
+    }
+    return @($out.ToArray())
+}
+
+function Get-LeftoverLeafPatterns {
+    # Folder names a tool's data folder may have: the targets.json paths under
+    # %APPDATA% or %LOCALAPPDATA% for that tool, never names from the plan.
+    param([string]$TargetId, [string]$TargetsFile)
+    if (-not $TargetsFile -and $PSScriptRoot) { $TargetsFile = Join-Path $PSScriptRoot 'targets.json' }
+    $defaults = @{ anydesk = @('AnyDesk*'); supremo = @('Supremo*'); rustdesk = @('RustDesk*') }
+    $patterns = New-Object System.Collections.ArrayList
+    try {
+        if ($TargetsFile -and (Test-Path -LiteralPath $TargetsFile)) {
+            $t = @(@((Get-Content -LiteralPath $TargetsFile -Raw | ConvertFrom-Json).targets) | Where-Object { [string]$_.id -eq $TargetId }) | Select-Object -First 1
+            if ($t) {
+                foreach ($p in @($t.pathPatterns)) {
+                    $m = [regex]::Match([string]$p, '(?i)^%(APPDATA|LOCALAPPDATA)%\\([^\\*?]+\*?)$')
+                    if ($m.Success) { [void]$patterns.Add($m.Groups[2].Value) }
+                }
+            }
+        }
+    } catch { }
+    if ($patterns.Count -eq 0 -and $TargetId -and $defaults.ContainsKey($TargetId)) { return @($defaults[$TargetId]) }
+    return @($patterns.ToArray())
+}
+
+function Test-PlannedLeftoverItem {
+    <#
+        Re-checks one leftover folder from the plan right before it is moved.
+          ClickOnceScreenConnect: a folder at least three levels inside a user
+            profile's AppData\Local\Apps\2.0, named scre*, that still holds
+            ScreenConnect.WindowsClient.exe;
+          ToolDataFolder: a folder directly inside a user profile's
+            AppData\Roaming or AppData\Local whose name matches that tool's
+            data folder in targets.json.
+        Never a junction or link on the path, and no running program from it.
+        Returns { Ok; Path; Reason }.
+    #>
+    param($Entry, [string[]]$Profiles, $Processes)
+    $path = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Path')
+    $kind = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Kind')
+    $targetId = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'TargetId')
+    $fail = { param($why) [PSCustomObject]@{ Ok = $false; Path = $path; Reason = $why } }
+    if (-not $path -or $path -notmatch '^[A-Za-z]:\\') { return (& $fail 'not a folder path on a local drive') }
+    try { $path = [System.IO.Path]::GetFullPath($path).TrimEnd([char]92) } catch { return (& $fail 'the path cannot be read') }
+    if (-not (Test-Path -LiteralPath $path)) { return [PSCustomObject]@{ Ok = $true; Path = $path; Reason = 'AlreadyAbsent' } }
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer) { return (& $fail 'not a folder') }
+    $leaf = [string]$item.Name
+    $parent = [string](Split-Path -Parent $path)
+    $placed = $false
+    switch ($kind) {
+        'ClickOnceScreenConnect' {
+            foreach ($p in @($Profiles)) {
+                $root = Join-Path $p 'AppData\Local\Apps\2.0'
+                if (Test-PathContained -Root $root -Candidate $path) {
+                    $rel = $path.Substring($root.TrimEnd([char]92).Length).Trim([char]92)
+                    if (@($rel -split '\\' | Where-Object { $_ }).Count -ge 3) { $placed = $true }
+                }
+            }
+            if (-not $placed) { return (& $fail 'not a ClickOnce application folder inside a user profile (AppData\Local\Apps\2.0), or a junction/link is on its path') }
+            if ($leaf -notlike 'scre*') { return (& $fail 'the folder name is not a ScreenConnect ClickOnce folder') }
+            if (-not (Test-Path -LiteralPath (Join-Path $path 'ScreenConnect.WindowsClient.exe') -PathType Leaf)) { return (& $fail 'ScreenConnect.WindowsClient.exe is no longer in the folder') }
+        }
+        'ToolDataFolder' {
+            $pats = @(Get-LeftoverLeafPatterns -TargetId $targetId)
+            if ($pats.Count -eq 0) { return (& $fail ('no data folder is known for ' + $(if ($targetId) { $targetId } else { '(no tool named)' }))) }
+            foreach ($p in @($Profiles)) {
+                foreach ($sub in @('AppData\Roaming', 'AppData\Local')) {
+                    $root = Join-Path $p $sub
+                    if ((Test-PathContained -Root $root -Candidate $path) -and ($parent.TrimEnd([char]92) -ieq $root.TrimEnd([char]92))) { $placed = $true }
+                }
+            }
+            if (-not $placed) { return (& $fail 'not a folder directly inside a user profile''s AppData\Roaming or AppData\Local, or a junction/link is on its path') }
+            $nameOk = $false
+            foreach ($pt in $pats) { if ($leaf -like $pt) { $nameOk = $true } }
+            if (-not $nameOk) { return (& $fail ('the folder name does not match ' + $targetId)) }
+        }
+        default { return (& $fail ("unknown leftover kind '" + $kind + "'")) }
+    }
+    foreach ($pr in @($Processes)) {
+        if ($null -eq $pr) { continue }
+        $exe = [string]$pr.ExecutablePath
+        if ($exe -and $exe.StartsWith($path + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+            return (& $fail ('a program is running from it: ' + $exe + ' (PID ' + $pr.ProcessId + ')'))
+        }
+    }
+    return [PSCustomObject]@{ Ok = $true; Path = $path; Reason = '' }
+}
+
+function Invoke-LeftoverQuarantine {
+    # Quarantines every approved leftover folder. Returns $false when any of
+    # them could not be verified or moved (the run then exits nonzero).
+    param([object[]]$Entries, [string[]]$Profiles = @(Get-LeftoverProfileFolders), $Processes = $null)
+    $allOk = $true
+    $leftoverId = 'leftover-items'
+    if ($null -eq $Processes) {
+        try { $Processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | Select-Object ProcessId, ExecutablePath) }
+        catch {
+            Write-Log "  Could not list running programs ($($_.Exception.Message)); no leftover folder is moved." 'Error'
+            Add-ManifestEntry -InstanceId $leftoverId -Action 'LeftoverVerification' -Target 'N/A' -Result 'Failed' -Details ('Running programs could not be listed: ' + $_.Exception.Message)
+            return $false
+        }
+    }
+    Write-Log ("  User profiles found on this PC: " + @($Profiles).Count)
+    foreach ($entry in @($Entries)) {
+        try {
+            $check = Test-PlannedLeftoverItem -Entry $entry -Profiles $Profiles -Processes $Processes
+            $shownPath = if ($check.Path) { $check.Path } else { 'N/A' }
+            $product = [string](Get-EntryPropertySafe -Instance $entry -PropertyName 'Product')
+            if (-not $check.Ok) {
+                Write-Log "  Leftover folder NOT quarantined: ${shownPath}: $($check.Reason)" 'Error'
+                Add-ManifestEntry -InstanceId $leftoverId -Action 'LeftoverVerification' -Target $shownPath -Result 'Failed' -Details $check.Reason
+                $allOk = $false
+                continue
+            }
+            if ($check.Reason -eq 'AlreadyAbsent') {
+                Write-Log "  Leftover folder already gone: $shownPath"
+                Add-ManifestEntry -InstanceId $leftoverId -Action 'Quarantine' -Target $shownPath -Result 'Skipped' -Details 'Leftover folder no longer present'
+                continue
+            }
+            Add-ManifestEntry -InstanceId $leftoverId -Action 'LeftoverVerification' -Target $shownPath -Result 'Passed' -Details ([string](Get-EntryPropertySafe -Instance $entry -PropertyName 'Kind') + $(if ($product) { ' (' + $product + ')' } else { '' }) + '; inside a user profile; nothing running from it')
+            if (-not $Execute) {
+                Write-Log "  [DRY-RUN] Would quarantine leftover folder: $shownPath"
+                Add-ManifestEntry -InstanceId $leftoverId -Action 'Quarantine' -Target $shownPath -Result 'DryRun' -Details 'Would move the leftover folder to quarantine'
+                continue
+            }
+            $outcome = Move-ToQuarantine -SourcePath $shownPath -InstanceId $leftoverId -Description ('leftover folder' + $(if ($product) { ' of ' + $product } else { '' })) -NoDefer
+            if ($outcome -notin @('MovedNow', 'AlreadyAbsent', 'DryRun')) { $allOk = $false }
+        } catch {
+            Write-Log "  Leftover folder error: $($_.Exception.Message)" 'Error'
+            Add-ManifestEntry -InstanceId $leftoverId -Action 'Quarantine' -Target 'N/A' -Result 'Failed' -Details $_.Exception.Message
+            $allOk = $false
+        }
+    }
+    return $allOk
+}
+
+# -----------------------------------------------------------------------------
 # Main processing loop
 # -----------------------------------------------------------------------------
 Write-Section "Processing ScreenConnect instances"
@@ -2830,6 +2996,15 @@ if ($plannedInstallerFiles.Count -gt 0 -and -not $Resume) {
     Write-Section "ScreenConnect installer files in user folders"
     if (-not (Invoke-InstallerFileQuarantine -Entries $plannedInstallerFiles)) {
         Write-Log "  One or more installer files were not quarantined; see the manifest." 'Error'
+        $overallSuccess = $false
+    }
+}
+
+# Not repeated on -Resume either: leftover folders are moved now or not at all.
+if ($plannedLeftoverItems.Count -gt 0 -and -not $Resume) {
+    Write-Section "Leftover remote-tool folders"
+    if (-not (Invoke-LeftoverQuarantine -Entries $plannedLeftoverItems)) {
+        Write-Log "  One or more leftover folders were not quarantined; see the manifest." 'Error'
         $overallSuccess = $false
     }
 }

@@ -1,5 +1,5 @@
 <#
-  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.37)
+  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.56)
 
   Read-only. Detects remote-access agents on this machine, with a deep module
   for ScreenConnect / ConnectWise Control that tries to extract the INSTANCE
@@ -73,7 +73,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptVersion = "1.7.55"
+$ScriptVersion = "1.7.56"
 
 # ---------------------------------------------------------------------------
 # Embedded target defaults - keeps the script standalone if targets.json is
@@ -140,7 +140,11 @@ $DefaultTargetsJson = @'
   { "id":"vnc","name":"VNC family (Ultra/Tight/Real/TigerVNC)","enabled":false,"deep":false,
     "servicePatterns":["uvnc*","tvnserver*","vncserver*","RealVNC*"],"processPatterns":["winvnc*","tvnserver*","vncserver*"],
     "pathPatterns":["%ProgramFiles%\\uvnc*","%ProgramFiles%\\TightVNC*","%ProgramFiles%\\RealVNC*","%ProgramFiles(x86)%\\uvnc*","%ProgramFiles(x86)%\\TightVNC*","%ProgramFiles(x86)%\\RealVNC*"],
-    "uninstallPatterns":["*VNC*"] }
+    "uninstallPatterns":["*VNC*"] },
+  { "id":"manageengine","name":"ManageEngine Endpoint Central (UEMS / Desktop Central)","enabled":false,"deep":false,
+    "servicePatterns":["ManageEngine*","DesktopCentral*","UEMS*","ME_*Agent*"],"processPatterns":["dcagentservice*","dcagenttrayicon*","DCProcessMonitor*","dcondemand*","dcprocmon*"],
+    "pathPatterns":["%ProgramFiles(x86)%\\ManageEngine*","%ProgramFiles%\\ManageEngine*","%ProgramFiles(x86)%\\DesktopCentral_Agent*","%ProgramFiles%\\DesktopCentral_Agent*"],
+    "uninstallPatterns":["ManageEngine*","*Endpoint Central*","*Desktop Central*","*UEMS*Agent*"] }
 ] }
 '@
 
@@ -2414,6 +2418,377 @@ function Invoke-GenericModule {
 }
 
 # ---------------------------------------------------------------------------
+# Hidden or disguised remote-management agents (review-only, every run)
+#
+# Real case 2026-12-20: a ManageEngine Endpoint Central MSP agent, installed
+# with a fake "PassFab Android Unlock" download, ran as a service named
+# "EdgeWebView" from "Program Files (x86)\EdgeWebView\UEMS_Agent" and reported
+# to endpoint.microcoft.co. Product-name patterns cannot see that, so these
+# checks look at what a service runs, where it runs from and where it reports
+# to. Nothing here is ever removed automatically.
+# ---------------------------------------------------------------------------
+
+# Brands a lookalike server name imitates. Exact = the brand's own name on a
+# domain it does not own also counts (only for brands whose domains are listed).
+$script:LookalikeBrands = @(
+    @{ Brand = 'microsoft';    Exact = $true;  Owned = @('microsoft.com','microsoftonline.com','windows.com','windows.net','live.com','office.com','office365.com','azure.com','msn.com','bing.com','outlook.com','sharepoint.com','onedrive.com','skype.com','xbox.com','msft.net','microsoft.net','azureedge.net','msedge.net') }
+    @{ Brand = 'office365';    Exact = $false; Owned = @('office365.com') }
+    @{ Brand = 'onedrive';     Exact = $false; Owned = @('onedrive.com','live.com') }
+    @{ Brand = 'outlook';      Exact = $false; Owned = @('outlook.com','office.com','live.com') }
+    @{ Brand = 'windows';      Exact = $false; Owned = @('windows.com','windows.net','microsoft.com') }
+    @{ Brand = 'google';       Exact = $false; Owned = @('google.com','googleapis.com','gstatic.com') }
+    @{ Brand = 'paypal';       Exact = $false; Owned = @('paypal.com') }
+    @{ Brand = 'manageengine'; Exact = $false; Owned = @('manageengine.com','manageengine.eu','manageengine.in','manageengine.com.au','manageengine.cn','manageengine.jp','manageengine.ca','manageengine.uk','manageengine.sa','zoho.com') }
+)
+
+# Signers of remote-management products. A Microsoft-looking service signed by
+# one of these is an RMM agent hiding behind a Microsoft name.
+$script:RmmSignerPattern = '(?i)Zoho Corporation|ManageEngine|ConnectWise|ScreenConnect|AnyDesk|TeamViewer|Splashtop|Atera|N-able|SolarWinds MSP|NinjaRMM|NinjaOne|Kaseya|LogMeIn|GoTo Technologies|Datto|Pulseway|MMSOFT|Action1|Level Software|Tactical|MeshCentral|RustDesk|Remote Utilities|NetSupport|DWSERVICE|Syncro|SimpleHelp'
+
+# Words that make a service name or folder look like it is part of Windows.
+$script:MicrosoftLookalikePattern = '(?i)(^|[^a-z])(microsoft|ms ?edge|edge ?web ?view|edge ?update|webview2|onedrive|windows ?defender|windows ?update|windows ?security|msmpeng|svchost)'
+
+function Get-EditDistance {
+    # Levenshtein distance between two short strings.
+    param([string]$A, [string]$B)
+    $a = [string]$A; $b = [string]$B
+    if ($a.Length -eq 0) { return $b.Length }
+    if ($b.Length -eq 0) { return $a.Length }
+    $prev = New-Object int[] ($b.Length + 1)
+    $cur  = New-Object int[] ($b.Length + 1)
+    for ($j = 0; $j -le $b.Length; $j++) { $prev[$j] = $j }
+    for ($i = 1; $i -le $a.Length; $i++) {
+        $cur[0] = $i
+        for ($j = 1; $j -le $b.Length; $j++) {
+            $cost = if ($a[$i - 1] -eq $b[$j - 1]) { 0 } else { 1 }
+            $cur[$j] = [Math]::Min([Math]::Min($prev[$j] + 1, $cur[$j - 1] + 1), $prev[$j - 1] + $cost)
+        }
+        $tmp = $prev; $prev = $cur; $cur = $tmp
+    }
+    return $prev[$b.Length]
+}
+
+function Get-LookalikeHostReason {
+    # Returns why a host name imitates a well-known brand ("microcoft.co" for
+    # Microsoft), or $null. IP addresses and single-label names are not judged.
+    param([string]$HostName)
+    if ([string]::IsNullOrWhiteSpace($HostName)) { return $null }
+    $h = $HostName.Trim().TrimEnd('.').ToLowerInvariant()
+    if ($h -match '^\d{1,3}(\.\d{1,3}){3}$' -or $h.Contains(':')) { return $null }
+    $labels = @($h -split '\.' | Where-Object { $_ })
+    if ($labels.Count -lt 2) { return $null }
+    foreach ($b in $script:LookalikeBrands) {
+        $owned = $false
+        foreach ($d in @($b.Owned)) { if ($h -eq $d -or $h.EndsWith('.' + $d)) { $owned = $true; break } }
+        if ($owned) { continue }
+        $brand = [string]$b.Brand
+        foreach ($label in $labels) {
+            foreach ($part in @($label -split '-')) {
+                if ($part.Length -lt 4) { continue }
+                if ($part -eq $brand) {
+                    if ($b.Exact) { return ("uses the name '" + $brand + "' on " + $h + ", which is not a " + $brand + " domain") }
+                    continue
+                }
+                $norm = $part.Replace('rn', 'm').Replace('vv', 'w').Replace('0', 'o').Replace('1', 'l')
+                if ($norm -eq $brand) { return ("'" + $part + "' imitates '" + $brand + "' (look-alike letters)") }
+                $limit = if ($brand.Length -ge 8) { 2 } else { 1 }
+                if ($brand.Length -ge 6 -and [Math]::Abs($part.Length - $brand.Length) -le $limit) {
+                    $dist = Get-EditDistance $part $brand
+                    if ($dist -ge 1 -and $dist -le $limit) { return ("'" + $part + "' is " + $dist + " letter(s) off '" + $brand + "'") }
+                }
+            }
+        }
+    }
+    return $null
+}
+
+function Test-MicrosoftInstallLocation {
+    # True when a path is in a place Windows or Microsoft products install to.
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $p = $Path.Trim().TrimEnd('\')
+    $roots = New-Object System.Collections.ArrayList
+    $win = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
+    [void]$roots.Add($win)
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432) | Where-Object { $_ } | Select-Object -Unique) {
+        [void]$roots.Add((Join-Path $pf 'Microsoft*'))
+        [void]$roots.Add((Join-Path $pf 'Windows *'))
+        [void]$roots.Add((Join-Path $pf 'Common Files\Microsoft Shared'))
+        [void]$roots.Add((Join-Path $pf 'WindowsApps\Microsoft.*'))
+    }
+    $pd = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+    [void]$roots.Add((Join-Path $pd 'Microsoft'))
+    foreach ($r in $roots) {
+        if ($p -like $r -or $p -like ($r + '\*')) { return $true }
+    }
+    return $false
+}
+
+function Get-MicrosoftLookalikeParts {
+    # The parts of a service (name, display name, description, folders outside
+    # Microsoft locations) that look like Windows/Microsoft. Empty when none.
+    param($Service, [string]$ExePath)
+    $parts = New-Object System.Collections.ArrayList
+    foreach ($field in @(@('Name', 'name'), @('DisplayName', 'display name'), @('Description', 'description'))) {
+        $v = [string]$Service.($field[0])
+        if ($v -and $v -match $script:MicrosoftLookalikePattern) { [void]$parts.Add(("service " + $field[1] + " '" + $v + "'")) }
+    }
+    if ($ExePath -and -not (Test-MicrosoftInstallLocation $ExePath)) {
+        $dir = Split-Path -Parent $ExePath
+        foreach ($seg in @($dir -split '\\' | Where-Object { $_ })) {
+            if ($seg -match $script:MicrosoftLookalikePattern) { [void]$parts.Add(("folder '" + $seg + "'")); break }
+        }
+    }
+    return @($parts.ToArray())
+}
+
+function Test-MicrosoftSigned {
+    param($Facts)
+    if ($null -eq $Facts) { return $false }
+    return ([string]$Facts.SignatureStatus -eq 'Valid' -and [string]$Facts.SignerSubject -match '(?i)O=Microsoft Corporation')
+}
+
+function ConvertFrom-UnixSecondsUtc {
+    param($Value)
+    $n = 0L
+    if (-not [long]::TryParse(([string]$Value).Trim(), [ref]$n) -or $n -le 0) { return $null }
+    if ($n -gt 100000000000) { $n = [long]($n / 1000) }   # milliseconds
+    try { return ([DateTime]'1970-01-01').AddSeconds($n).ToString('yyyy-MM-dd HH:mm:ss') } catch { return $null }
+}
+
+function Get-ManageEngineAgentRecord {
+    # The Endpoint Central / Desktop Central agent's own record of its server.
+    # Keys, tokens and hashes stored beside it are secrets and never read out.
+    param([string[]]$Roots = @(
+        'HKLM:\SOFTWARE\WOW6432Node\AdventNet\DesktopCentral\DCAgent',
+        'HKLM:\SOFTWARE\AdventNet\DesktopCentral\DCAgent'))
+    foreach ($root in $Roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        $v = @{}
+        foreach ($k in @($root, ($root + '\ServerInfo'))) {
+            try {
+                $props = Get-ItemProperty -LiteralPath $k -ErrorAction Stop
+                foreach ($pp in $props.PSObject.Properties) { if ($pp.Name -notlike 'PS*') { $v[$pp.Name] = $pp.Value } }
+            } catch { }
+        }
+        $get = { param($n) if ($v.ContainsKey($n) -and -not [string]::IsNullOrWhiteSpace([string]$v[$n])) { [string]$v[$n] } else { $null } }
+        $product = & $get 'DCProductCode'
+        return [pscustomobject]@{
+            RegistryKey        = $root
+            ServerName         = & $get 'DCServerName'
+            ServerAddress      = & $get 'DCServerIPAddress'
+            ServerAddress2     = & $get 'DCServerSecIPAddress'
+            LastServerUsed     = & $get 'DCLastAccessName'
+            ServerComputerName = & $get 'DCServerFlatName'
+            ServerPort         = $(if (& $get 'DCServerSecurePort') { & $get 'DCServerSecurePort' } else { & $get 'DCServerPort' })
+            Protocol           = & $get 'DCServerProtocol'
+            ProductCode        = $product
+            Edition            = $(if ($product -eq 'DCMSP') { 'MSP edition (one server, many separate customers)' } elseif ($product) { $product } else { $null })
+            CustomerName       = & $get 'CustomerName'
+            CustomerId         = & $get 'CustomerId'
+            AgentServiceName   = & $get 'AgentServiceName'
+            InstallDir         = & $get 'DCAgentInstallDir'
+            AgentVersion       = & $get 'DCAgentVersion'
+            InstalledFrom      = & $get 'MSISourceFile'
+            InstallSource      = & $get 'InstallSource'
+            InstalledUtc       = ConvertFrom-UnixSecondsUtc (& $get 'DCAgentInstalledTime')
+            LastContactUtc     = ConvertFrom-UnixSecondsUtc (& $get 'LastContactTime')
+            ServerReachable    = & $get 'IsServerReachable'
+        }
+    }
+    return $null
+}
+
+function Find-DisguisedAgentEvidence {
+    # Review-only. Finds (1) a ManageEngine Endpoint Central agent under any
+    # service name, with the server it reports to, and (2) any service that
+    # looks like part of Windows but runs from somewhere else and is not signed
+    # by Microsoft. High = looks like an attacker's (fake Microsoft name,
+    # look-alike server, RMM software hiding behind a Microsoft name).
+    param($Services, $AgentRecord = $null, [switch]$SkipRegistry)
+    $findings = New-Object System.Collections.ArrayList
+    $errors = New-Object System.Collections.ArrayList
+    $record = $AgentRecord
+    if (-not $record -and -not $SkipRegistry) {
+        try { $record = Get-ManageEngineAgentRecord } catch { [void]$errors.Add('ManageEngine registry: ' + $_.Exception.Message) }
+    }
+
+    $meServiceNames = @{}
+    $meServices = @(foreach ($s in @($Services)) {
+        if ($null -eq $s) { continue }
+        $exe = Get-LaunchExePath ([string]$s.PathName)
+        $leaf = if ($exe) { Split-Path -Leaf $exe } else { '' }
+        $isMe = ($leaf -ieq 'dcagentservice.exe') -or ($exe -and $exe -match '(?i)\\(UEMS_Agent|DesktopCentral_Agent)\\') -or
+                ($record -and $record.AgentServiceName -and ([string]$s.Name -ieq [string]$record.AgentServiceName))
+        if ($isMe) { $meServiceNames[[string]$s.Name] = $true; [pscustomobject]@{ Service = $s; Exe = $exe } }
+    })
+
+    if ($record -or $meServices.Count -gt 0) {
+        $svcList = @($meServices)
+        if ($svcList.Count -eq 0) { $svcList = @([pscustomobject]@{ Service = $null; Exe = $null }) }
+        foreach ($ms in $svcList) {
+            $reasons = New-Object System.Collections.ArrayList
+            $s = $ms.Service; $exe = $ms.Exe
+            $facts = $null
+            if ($exe) { try { $facts = Get-FileFacts $exe } catch { } }
+            if ($s) {
+                $mimic = @(Get-MicrosoftLookalikeParts -Service $s -ExePath $exe)
+                if ($mimic.Count -gt 0) { [void]$reasons.Add('hides behind a Microsoft name: ' + ($mimic -join ', ')) }
+            }
+            if ($record) {
+                foreach ($hn in @($record.ServerName, $record.ServerAddress, $record.LastServerUsed) | Where-Object { $_ } | Select-Object -Unique) {
+                    $why = Get-LookalikeHostReason $hn
+                    if ($why) { [void]$reasons.Add('server ' + $hn + ': ' + $why); break }
+                }
+                if ($record.InstallDir -and -not $exe) {
+                    $mimicDir = @(Get-MicrosoftLookalikeParts -Service ([pscustomobject]@{ Name = ''; DisplayName = ''; Description = '' }) -ExePath (Join-Path $record.InstallDir 'bin\x.exe'))
+                    if ($mimicDir.Count -gt 0) { [void]$reasons.Add('installed in ' + ($mimicDir -join ', ')) }
+                }
+                if ($record.InstalledFrom -and $record.InstalledFrom -match '(?i)\\Users\\[^\\]+\\(AppData|Downloads|Desktop)\\') {
+                    [void]$reasons.Add('installed from a file in a user folder: ' + $record.InstalledFrom)
+                }
+            }
+            $level = if (@($reasons | Where-Object { $_ -notlike 'installed from*' }).Count -gt 0) { 'High' } else { 'Review' }
+            [void]$findings.Add([pscustomobject]@{
+                Level        = $level
+                Kind         = 'ManageEngineAgent'
+                Product      = 'ManageEngine Endpoint Central (UEMS / Desktop Central) agent'
+                ServiceName  = $(if ($s) { [string]$s.Name } else { $null })
+                DisplayName  = $(if ($s) { [string]$s.DisplayName } else { $null })
+                Description  = $(if ($s) { [string]$s.Description } else { $null })
+                State        = $(if ($s) { [string]$s.State } else { $null })
+                StartMode    = $(if ($s) { [string]$s.StartMode } else { $null })
+                RunsAs       = $(if ($s) { [string]$s.StartName } else { $null })
+                Path         = $exe
+                SignatureStatus = $(if ($facts) { $facts.SignatureStatus } else { $null })
+                SignerSubject   = $(if ($facts) { $facts.SignerSubject } else { $null })
+                Sha256       = $(if ($facts) { $facts.Sha256 } else { $null })
+                Server       = $record
+                Reasons      = @($reasons.ToArray())
+                Advice       = $(if ($level -eq 'High') { 'Treat as an attacker''s remote control. Do not trust this PC: back up the documents, wipe and reinstall Windows, change passwords from a clean device.' } else { 'Remote-management agent with full control of this PC. Confirm with the customer that their own IT (school, employer, filter company) manages it; if nobody does, treat it as an attacker''s.' })
+            })
+        }
+    }
+
+    # Any other service that looks like part of Windows but is not.
+    foreach ($s in @($Services)) {
+        if ($null -eq $s -or $meServiceNames.ContainsKey([string]$s.Name)) { continue }
+        $exe = Get-LaunchExePath ([string]$s.PathName)
+        if (-not $exe -or (Test-MicrosoftInstallLocation $exe)) { continue }
+        $mimic = @(Get-MicrosoftLookalikeParts -Service $s -ExePath $exe)
+        if ($mimic.Count -eq 0) { continue }
+        $facts = $null
+        try { $facts = Get-FileFacts $exe } catch { }
+        if (Test-MicrosoftSigned $facts) { continue }
+        $signer = if ($facts) { [string]$facts.SignerSubject } else { '' }
+        $status = if ($facts) { [string]$facts.SignatureStatus } else { '' }
+        $reasons = New-Object System.Collections.ArrayList
+        [void]$reasons.Add('looks like part of Windows: ' + ($mimic -join ', '))
+        [void]$reasons.Add('runs from ' + $exe + ', not a Windows or Microsoft folder')
+        $isRmm = ($signer -and $signer -match $script:RmmSignerPattern)
+        if ($isRmm) { [void]$reasons.Add('signed by a remote-management vendor: ' + $signer) }
+        elseif ($status -ne 'Valid') { [void]$reasons.Add('not validly signed (' + $(if ($status) { $status } else { 'no signature read' }) + ')') }
+        else { [void]$reasons.Add('signed by ' + $signer + ', not Microsoft') }
+        $level = if ($isRmm -or $status -ne 'Valid') { 'High' } else { 'Review' }
+        [void]$findings.Add([pscustomobject]@{
+            Level        = $level
+            Kind         = 'DisguisedService'
+            Product      = $(if ($facts -and $facts.ProductName) { [string]$facts.ProductName } else { $null })
+            ServiceName  = [string]$s.Name
+            DisplayName  = [string]$s.DisplayName
+            Description  = [string]$s.Description
+            State        = [string]$s.State
+            StartMode    = [string]$s.StartMode
+            RunsAs       = [string]$s.StartName
+            Path         = $exe
+            SignatureStatus = $status
+            SignerSubject   = $signer
+            Sha256       = $(if ($facts) { $facts.Sha256 } else { $null })
+            Server       = $null
+            Reasons      = @($reasons.ToArray())
+            Advice       = 'A service pretending to be part of Windows. Find out what it is before you trust this PC; real Windows services run from the Windows folder and are signed by Microsoft.'
+        })
+    }
+
+    $coverage = [pscustomobject]@{
+        Collector = 'DisguisedAgents'
+        Status    = $(if ($errors.Count -gt 0) { 'Partial' } else { 'Complete' })
+        ServicesChecked = @($Services).Count
+        Error     = $(if ($errors.Count -gt 0) { $errors -join '; ' } else { $null })
+    }
+    return [pscustomobject]@{ Findings = @($findings.ToArray()); Coverage = $coverage }
+}
+
+function Get-LeftoverItems {
+    # Folders a remote-access tool left behind with nothing running from them,
+    # offered for quarantine at review (the remover checks each one again):
+    #   ClickOnceScreenConnect - a ScreenConnect client folder that a support
+    #     link downloaded into a user profile (AppData\Local\Apps\2.0);
+    #   ToolDataFolder - another tool's data folder directly inside a user
+    #     profile's AppData\Roaming or AppData\Local, when that tool has no
+    #     service, process or installed program on this PC.
+    param($ReviewFindings, $OtherTargets, $Processes)
+    $items = New-Object System.Collections.ArrayList
+    $seen = @{}
+    $running = @(@($Processes) | Where-Object { $_ -and $_.ExecutablePath } | ForEach-Object { [string]$_.ExecutablePath })
+    $isRunningFrom = {
+        param([string]$Dir)
+        foreach ($exe in $running) { if ($exe.StartsWith($Dir.TrimEnd([char]92) + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $exe } }
+        return $null
+    }
+    $describe = {
+        param([string]$Dir)
+        $count = 0; $bytes = 0L; $newest = $null
+        try {
+            foreach ($fi in @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force -ErrorAction SilentlyContinue | Select-Object -First 5000)) {
+                $count++; $bytes += [long]$fi.Length
+                if ($null -eq $newest -or $fi.LastWriteTimeUtc -gt $newest) { $newest = $fi.LastWriteTimeUtc }
+            }
+        } catch { }
+        return @{ Files = $count; Bytes = $bytes; NewestUtc = $(if ($newest) { $newest.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }) }
+    }
+
+    foreach ($f in @($ReviewFindings)) {
+        if ($null -eq $f) { continue }
+        if ([string]$f.Kind -ne 'SupportClient' -or [string]$f.Source -ne 'ClickOnce') { continue }
+        $p = [string]$f.Path
+        if (-not $p -or (Split-Path -Leaf $p) -ine 'ScreenConnect.WindowsClient.exe') { continue }
+        $dir = Split-Path -Parent $p
+        if ($dir -notmatch '(?i)^[A-Za-z]:\\.+\\AppData\\Local\\Apps\\2\.0\\[^\\]+\\[^\\]+\\scre[^\\]*$') { continue }
+        if ($seen.ContainsKey($dir.ToLowerInvariant())) { continue }
+        $seen[$dir.ToLowerInvariant()] = $true
+        $runExe = & $isRunningFrom $dir
+        if ($runExe) { continue }
+        $d = & $describe $dir
+        [void]$items.Add([pscustomobject]@{
+            Kind = 'ClickOnceScreenConnect'; TargetId = 'screenconnect'; Product = 'ScreenConnect ClickOnce client'
+            Path = $dir; Owner = [string]$f.Owner; Files = $d.Files; Bytes = $d.Bytes; NewestFileUtc = $d.NewestUtc
+            Reason = 'ScreenConnect client downloaded by a support link; not running, nothing starts it with Windows'
+        })
+    }
+
+    foreach ($t in @($OtherTargets)) {
+        if ($null -eq $t) { continue }
+        $hits = @($t.Hits)
+        if (@($hits | Where-Object { [string]$_.Kind -in @('service', 'process', 'installed-program') }).Count -gt 0) { continue }
+        foreach ($h in @($hits | Where-Object { [string]$_.Kind -eq 'directory' })) {
+            $dir = ([string]$h.Path).TrimEnd([char]92)
+            if ($dir -notmatch '(?i)^[A-Za-z]:\\.+\\AppData\\(Roaming|Local)\\[^\\]+$') { continue }
+            if ($seen.ContainsKey($dir.ToLowerInvariant())) { continue }
+            $seen[$dir.ToLowerInvariant()] = $true
+            if (& $isRunningFrom $dir) { continue }
+            $d = & $describe $dir
+            [void]$items.Add([pscustomobject]@{
+                Kind = 'ToolDataFolder'; TargetId = [string]$t.Id; Product = [string]$t.Name
+                Path = $dir; Owner = $(if ($dir -match '(?i)\\Users\\([^\\]+)\\AppData\\') { $Matches[1] } else { $null }); Files = $d.Files; Bytes = $d.Bytes; NewestFileUtc = $d.NewestUtc
+                Reason = ([string]$t.Name + ' settings folder; the program is not installed or running')
+            })
+        }
+    }
+    return @($items.ToArray())
+}
+
+# ---------------------------------------------------------------------------
 # Phase 2 (P0) and Phase 3 (P1) additive review-only evidence collectors
 #
 # Run from the main flow (not inside Invoke-ScreenConnectModule) so existing
@@ -3901,6 +4276,17 @@ try {
         }
     }
 
+    # --- Hidden or disguised remote-management agents (every run) ----------
+    Write-Section "Hidden or disguised remote-management agents"
+    $disguised = $null
+    try {
+        $disguised = Find-DisguisedAgentEvidence -Services $services
+    } catch {
+        Write-Log "  ! Disguised agent check failed: $($_.Exception.Message)" "Yellow"
+        $disguised = [PSCustomObject]@{ Findings = @(); Coverage = [PSCustomObject]@{ Collector = 'DisguisedAgents'; Status = 'Failed'; ServicesChecked = @($services).Count; Error = $_.Exception.Message } }
+    }
+    Write-Log ("  findings: {0}" -f @($disguised.Findings).Count) "White"
+
     # --- Phase 2 (P0) & Phase 3 (P1) review-only collectors ------------------
     # Kept outside Invoke-ScreenConnectModule so unit tests stay hermetic.
     if ($scResult) {
@@ -4032,6 +4418,14 @@ try {
         $scResult | Add-Member -NotePropertyName ActivityEvents -NotePropertyValue $sortedActivity -Force
         $scResult | Add-Member -NotePropertyName ProcessLineage -NotePropertyValue @($processLineage.ToArray()) -Force
         $scResult | Add-Member -NotePropertyName ScanCoverage   -NotePropertyValue @($scanCoverage.ToArray())   -Force
+    }
+
+    # --- Leftover remote-tool folders (offered for quarantine at review) -------
+    $leftoverItems = @()
+    try {
+        $leftoverItems = @(Get-LeftoverItems -ReviewFindings $(if ($scResult) { @($scResult.ReviewFindings) } else { @() }) -OtherTargets @($genericResult.ToArray()) -Processes $processes)
+    } catch {
+        Write-Log "  ! Leftover folder check failed: $($_.Exception.Message)" "Yellow"
     }
 
     # --- Campaign indicators -------------------------------------------------
@@ -4263,6 +4657,59 @@ try {
         }
     }
 
+    # --- Console report: leftover folders ---
+    if (@($leftoverItems).Count -gt 0) {
+        Write-Section ("Leftover remote-tool folders (" + @($leftoverItems).Count + ") - offered for quarantine at review")
+        foreach ($li in @($leftoverItems)) {
+            $line = "  {0}  {1}" -f $li.Product, $li.Path
+            Write-Host $line -ForegroundColor Yellow
+            [void]$script:LogLines.Add($line)
+            $line = "      " + $li.Reason + " (" + $li.Files + " file(s)" + $(if ($li.NewestFileUtc) { ", newest " + $li.NewestFileUtc + " UTC" } else { '' }) + ")"
+            Write-Host $line -ForegroundColor Gray
+            [void]$script:LogLines.Add($line)
+        }
+    }
+
+    # --- Console report: hidden or disguised agents ---
+    $disguisedFindings = @()
+    if ($disguised) { $disguisedFindings = @($disguised.Findings) }
+    if ($disguisedFindings.Count -gt 0) {
+        Write-Section "Hidden or disguised remote-management agents"
+        foreach ($f in $disguisedFindings) {
+            $isHigh = ($f.Level -eq 'High')
+            $what = if ($f.Kind -eq 'ManageEngineAgent') { 'ManageEngine Endpoint Central agent' } else { 'Service pretending to be part of Windows' }
+            $line = "  [{0}] {1}{2}" -f $(if ($isHigh) { 'FOUND' } else { 'CHECK' }), $what, $(if ($f.ServiceName) { ": service '" + $f.ServiceName + "'" } else { '' })
+            Write-Host $line -ForegroundColor $(if ($isHigh) { 'Red' } else { 'Yellow' })
+            [void]$script:LogLines.Add($line)
+            $detailLines = New-Object System.Collections.ArrayList
+            if ($f.Path) { [void]$detailLines.Add("Program:   " + $f.Path) }
+            if ($f.SignerSubject -or $f.SignatureStatus) { [void]$detailLines.Add("Signature: " + $f.SignatureStatus + $(if ($f.SignerSubject) { " - " + $f.SignerSubject } else { '' })) }
+            if ($f.Server) {
+                $srv = $f.Server
+                $addr = @($srv.ServerName, $srv.ServerAddress, $srv.ServerAddress2) | Where-Object { $_ } | Select-Object -Unique
+                if (@($addr).Count -gt 0) { [void]$detailLines.Add("Server:    " + (@($addr) -join ', ') + $(if ($srv.ServerPort) { " port " + $srv.ServerPort } else { '' }) + $(if ($srv.ServerComputerName) { " (server PC " + $srv.ServerComputerName + ")" } else { '' })) }
+                if ($srv.Edition) { [void]$detailLines.Add("Edition:   " + $srv.Edition + $(if ($srv.CustomerName -or $srv.CustomerId) { "; this PC is customer '" + $srv.CustomerName + "' #" + $srv.CustomerId } else { '' })) }
+                if ($srv.InstalledUtc) { [void]$detailLines.Add("Installed: " + $srv.InstalledUtc + " UTC" + $(if ($srv.LastContactUtc) { "; last reached its server " + $srv.LastContactUtc + " UTC" } else { '' })) }
+                if ($srv.InstalledFrom) { [void]$detailLines.Add("From file: " + $srv.InstalledFrom) }
+            }
+            foreach ($r in @($f.Reasons)) { [void]$detailLines.Add("Why:       " + $r) }
+            [void]$detailLines.Add("What to do: " + $f.Advice)
+            foreach ($dl in $detailLines) {
+                $line = "      " + $dl
+                Write-Host $line -ForegroundColor Gray
+                [void]$script:LogLines.Add($line)
+            }
+        }
+        $line = "  Not removed automatically: a remote-management agent can be the customer's own IT. Read the report before you act."
+        Write-Host $line -ForegroundColor Gray
+        [void]$script:LogLines.Add($line)
+    }
+    if ($disguised -and $disguised.Coverage -and $disguised.Coverage.Error) {
+        $line = "  NOT CHECKED - disguised agents: " + $disguised.Coverage.Error
+        Write-Host $line -ForegroundColor Yellow
+        [void]$script:LogLines.Add($line)
+    }
+
     # --- Write results ---
     $result = [PSCustomObject]@{
         Tool                   = "detect-remote-access.ps1"
@@ -4281,6 +4728,8 @@ try {
         ScreenConnect   = $scResult
         CampaignCheck   = $campaign
         OtherTargets    = $genericResult.ToArray()
+        DisguisedAgents = $disguised
+        LeftoverItems   = @($leftoverItems)
     }
 
     $jsonPath = Join-Path $outDir "findings.json"
@@ -4299,8 +4748,13 @@ try {
     Write-Host ("  ScreenConnect instances : {0}" -f $scCount) -ForegroundColor $(if ($scCount -gt 0) { "Yellow" } else { "Green" })
     Write-Host ("  Installer files         : {0}" -f $scInstallerCount) -ForegroundColor $(if ($scInstallerCount -gt 0) { "Yellow" } else { "Green" })
     Write-Host ("  Other target artifacts  : {0}" -f $otherCount) -ForegroundColor $(if ($otherCount -gt 0) { "Yellow" } else { "Green" })
-    if ($campaign) {
-        $hi = @($campaign.Findings | Where-Object { $_.Level -eq 'High' }).Count + @($scResult.Instances | ForEach-Object { @($_.Warnings) } | Where-Object { $_.Level -eq 'High' }).Count
+    $disguisedHigh = @($disguisedFindings | Where-Object { $_.Level -eq 'High' }).Count
+    $disguisedReview = $disguisedFindings.Count - $disguisedHigh
+    Write-Host ("  Leftover folders        : {0}" -f @($leftoverItems).Count) -ForegroundColor $(if (@($leftoverItems).Count -gt 0) { "Yellow" } else { "Green" })
+    Write-Host ("  Disguised agents        : {0}" -f $disguisedFindings.Count) -ForegroundColor $(if ($disguisedHigh -gt 0) { "Red" } elseif ($disguisedReview -gt 0) { "Yellow" } else { "Green" })
+    if ($campaign -or $disguisedHigh -gt 0) {
+        $hi = $disguisedHigh
+        if ($campaign) { $hi += @($campaign.Findings | Where-Object { $_.Level -eq 'High' }).Count + @($scResult.Instances | ForEach-Object { @($_.Warnings) } | Where-Object { $_.Level -eq 'High' }).Count }
         Write-Host ("  High priority findings  : {0}" -f $hi) -ForegroundColor $(if ($hi -gt 0) { "Red" } else { "Green" })
     }
     if ($scResult -and @($scResult.ParseIssues).Count -gt 0) {
