@@ -159,6 +159,17 @@ if($checklist.Count) {
     Write-Host ''
     Write-Host ' The scan flagged no persistence candidates in this run.'
 }
+$notFlaggedSection=Get-Value (Get-Value $inventory 'Sections') 'StartupEntriesNotFlagged'
+$notFlagged=@(Get-List $notFlaggedSection 'Items')
+if($notFlagged.Count) {
+    Write-Host ''
+    Write-Host (' Startup entries left alone (' + $notFlagged.Count + '), not offered for removal:')
+    foreach($entry in $notFlagged) {
+        $program=[string](Get-Value $entry 'Program')
+        $why=if([string](Get-Value $entry 'Verdict') -eq 'Missing'){'program no longer exists, entry does nothing'}else{'signed by ' + [string](Get-Value $entry 'Signer')}
+        Write-Host ('   - {0}  [{1}]  {2}' -f $program,(Get-Value $entry 'Kind'),$why)
+    }
+}
 if($remoteServices.Count) {
     Write-Host ''
     Write-Host ' Remote-access services seen (services.msc):'

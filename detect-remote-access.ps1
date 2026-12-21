@@ -1,5 +1,5 @@
 <#
-  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.56)
+  detect-remote-access.ps1  -  SC-VirusCleaner detector (v1.7.57)
 
   Read-only. Detects remote-access agents on this machine, with a deep module
   for ScreenConnect / ConnectWise Control that tries to extract the INSTANCE
@@ -73,7 +73,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptVersion = "1.7.56"
+$ScriptVersion = "1.7.57"
 
 # ---------------------------------------------------------------------------
 # Embedded target defaults - keeps the script standalone if targets.json is
@@ -2599,15 +2599,67 @@ function Get-ManageEngineAgentRecord {
     return $null
 }
 
+# ManageEngine's standard Endpoint Central / Desktop Central agent MSI product
+# code. A renamed agent can keep it even when displayed as "EdgeWebView".
+$script:ManageEngineKnownProductCodes = @('{6AD2231F-FF48-4D59-AC26-405AFAE23DB7}')
+
+function Get-ManageEngineAgentRoot {
+    # The agent folder (...\UEMS_Agent or ...\DesktopCentral_Agent) a path is in.
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $m = [regex]::Match($Path.Trim().Trim('"'), '(?i)^([A-Za-z]:\\.*?\\(UEMS_Agent|DesktopCentral_Agent))(\\|$)')
+    if (-not $m.Success) { return $null }
+    return $m.Groups[1].Value
+}
+
+function Get-UninstallEntryRows {
+    # HKLM uninstall entries (64- and 32-bit views), including hidden ones.
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $props = $null
+            try { $props = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction Stop } catch { continue }
+            $get = { param($n) $pp = $props.PSObject.Properties[$n]; if ($pp) { [string]$pp.Value } else { '' } }
+            [void]$rows.Add([pscustomobject]@{
+                KeyPath = ($root + '\' + $key.PSChildName); KeyName = [string]$key.PSChildName
+                DisplayName = & $get 'DisplayName'; Publisher = & $get 'Publisher'; InstallSource = & $get 'InstallSource'
+                UninstallString = & $get 'UninstallString'; ModifyPath = & $get 'ModifyPath'; WindowsInstaller = & $get 'WindowsInstaller'
+            })
+        }
+    }
+    return @($rows.ToArray())
+}
+
+function Get-ManageEngineProductCodes {
+    # Match the same evidence the remover can recheck. Other products can
+    # share a publisher or installer directory with the agent.
+    param([string[]]$ServiceNames = @(), $Rows = $null)
+    if ($null -eq $Rows) { $Rows = @(Get-UninstallEntryRows) }
+    $codes = New-Object System.Collections.ArrayList
+    $names = @($ServiceNames | Where-Object { $_ })
+    foreach ($r in @($Rows)) {
+        if ([string]$r.KeyName -notmatch '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$') { continue }
+        $code = ([string]$r.KeyName).ToUpperInvariant()
+        $cmd = ([string]$r.UninstallString + ' ' + [string]$r.ModifyPath)
+        if ($cmd -notmatch '(?i)msiexec' -or $cmd.ToUpperInvariant().IndexOf($code) -lt 0) { continue }
+        $known = $script:ManageEngineKnownProductCodes -contains $code
+        $byName = $names -contains [string]$r.DisplayName
+        if (($known -or $byName) -and -not $codes.Contains($code)) { [void]$codes.Add($code) }
+    }
+    return @($codes.ToArray())
+}
+
 function Find-DisguisedAgentEvidence {
     # Review-only. Finds (1) a ManageEngine Endpoint Central agent under any
     # service name, with the server it reports to, and (2) any service that
     # looks like part of Windows but runs from somewhere else and is not signed
     # by Microsoft. High = looks like an attacker's (fake Microsoft name,
     # look-alike server, RMM software hiding behind a Microsoft name).
-    param($Services, $AgentRecord = $null, [switch]$SkipRegistry)
+    param($Services, $AgentRecord = $null, [switch]$SkipRegistry, $UninstallRows = $null)
     $findings = New-Object System.Collections.ArrayList
     $errors = New-Object System.Collections.ArrayList
+    $removals = New-Object System.Collections.ArrayList
     $record = $AgentRecord
     if (-not $record -and -not $SkipRegistry) {
         try { $record = Get-ManageEngineAgentRecord } catch { [void]$errors.Add('ManageEngine registry: ' + $_.Exception.Message) }
@@ -2623,12 +2675,16 @@ function Find-DisguisedAgentEvidence {
         if ($isMe) { $meServiceNames[[string]$s.Name] = $true; [pscustomobject]@{ Service = $s; Exe = $exe } }
     })
 
+    $recordRoot = if ($record -and $record.InstallDir) { Get-ManageEngineAgentRoot ([string]$record.InstallDir) }
+    $agentRecordForHost = $record
     if ($record -or $meServices.Count -gt 0) {
         $svcList = @($meServices)
         if ($svcList.Count -eq 0) { $svcList = @([pscustomobject]@{ Service = $null; Exe = $null }) }
         foreach ($ms in $svcList) {
             $reasons = New-Object System.Collections.ArrayList
             $s = $ms.Service; $exe = $ms.Exe
+            $record = $agentRecordForHost
+            if ($recordRoot -and $exe -and (Get-ManageEngineAgentRoot $exe) -ine $recordRoot) { $record = $null }
             $facts = $null
             if ($exe) { try { $facts = Get-FileFacts $exe } catch { } }
             if ($s) {
@@ -2666,6 +2722,38 @@ function Find-DisguisedAgentEvidence {
                 Server       = $record
                 Reasons      = @($reasons.ToArray())
                 Advice       = $(if ($level -eq 'High') { 'Treat as an attacker''s remote control. Do not trust this PC: back up the documents, wipe and reinstall Windows, change passwords from a clean device.' } else { 'Remote-management agent with full control of this PC. Confirm with the customer that their own IT (school, employer, filter company) manages it; if nobody does, treat it as an attacker''s.' })
+            })
+        }
+    }
+
+    # A FOUND (High) ManageEngine agent is offered for removal at review: one
+    # entry per agent folder. The remover checks everything again before it
+    # changes anything. Review-level agents (possibly the customer's own IT)
+    # are not offered.
+    $highMe = @($findings | Where-Object { $_.Kind -eq 'ManageEngineAgent' -and $_.Level -eq 'High' })
+    if ($highMe.Count -gt 0) {
+        $roots = New-Object System.Collections.ArrayList
+        foreach ($hf in $highMe) {
+            $rd = if ($hf.Path) { Get-ManageEngineAgentRoot ([string]$hf.Path) } else { $recordRoot }
+            if ($rd -and $roots -notcontains $rd) { [void]$roots.Add($rd) }
+        }
+        foreach ($rd in @($roots.ToArray())) {
+            $record = if ($rd -ieq $recordRoot) { $agentRecordForHost }
+            $inDir = @($meServices | Where-Object { $_.Exe -and $_.Exe.StartsWith($rd.TrimEnd([char]92) + '\', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.Service.Name })
+            $codes = @()
+            if ((-not $recordRoot -or $record) -and (-not $SkipRegistry -or $null -ne $UninstallRows)) {
+                try { $codes = @(Get-ManageEngineProductCodes -ServiceNames $inDir -Rows $UninstallRows) } catch { [void]$errors.Add('ManageEngine uninstall entries: ' + $_.Exception.Message) }
+            }
+            $why = @($highMe | Where-Object { $_.ServiceName -in $inDir -or (-not $_.Path -and $record) } | ForEach-Object { $_.Reasons } | Where-Object { $_ } | Select-Object -Unique)
+            [void]$removals.Add([pscustomobject]@{
+                Kind         = 'ManageEngineAgent'
+                Product      = 'ManageEngine Endpoint Central agent'
+                InstallDir   = $rd
+                ServiceNames = @($inDir)
+                ProductCodes = @($codes)
+                RegistryKey  = $(if ($record) { [string]$record.RegistryKey } else { $null })
+                Server       = $(if ($record) { [string]$record.ServerName } else { $null })
+                Reason       = ($why -join '; ')
             })
         }
     }
@@ -2716,7 +2804,7 @@ function Find-DisguisedAgentEvidence {
         ServicesChecked = @($Services).Count
         Error     = $(if ($errors.Count -gt 0) { $errors -join '; ' } else { $null })
     }
-    return [pscustomobject]@{ Findings = @($findings.ToArray()); Coverage = $coverage }
+    return [pscustomobject]@{ Findings = @($findings.ToArray()); Removals = @($removals.ToArray()); Coverage = $coverage }
 }
 
 function Get-LeftoverItems {
@@ -4283,7 +4371,7 @@ try {
         $disguised = Find-DisguisedAgentEvidence -Services $services
     } catch {
         Write-Log "  ! Disguised agent check failed: $($_.Exception.Message)" "Yellow"
-        $disguised = [PSCustomObject]@{ Findings = @(); Coverage = [PSCustomObject]@{ Collector = 'DisguisedAgents'; Status = 'Failed'; ServicesChecked = @($services).Count; Error = $_.Exception.Message } }
+        $disguised = [PSCustomObject]@{ Findings = @(); Removals = @(); Coverage = [PSCustomObject]@{ Collector = 'DisguisedAgents'; Status = 'Failed'; ServicesChecked = @($services).Count; Error = $_.Exception.Message } }
     }
     Write-Log ("  findings: {0}" -f @($disguised.Findings).Count) "White"
 

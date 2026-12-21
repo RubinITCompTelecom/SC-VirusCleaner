@@ -76,12 +76,125 @@ function Test-SccSuspiciousCommand {
     param([string]$Command)
     return $Command -match '(?i)(wscript|cscript|mshta|powershell|pwsh|\.vbs\b|\.vbe\b|\.ps1\b|\.js\b|\.jse\b|\.wsf\b|\.hta\b|\\Users\\Public\\|\\AppData\\|\\Temp\\|\\ProgramData\\[^\\]+\.(vbs|vbe|ps1|js))'
 }
+# ---- Startup entries that are left alone -----------------------------------
+# Per-user apps (OneDrive, Teams, Zoom, Slack, Discord, Spotify...) install
+# under AppData, so the path heuristic above flags them on nearly every PC.
+# Get-SccStartupVerdict takes such an entry out of the removal candidates and
+# lists it under StartupEntriesNotFlagged when EITHER
+#   Signed : every action runs an existing .exe under AppData (not Temp) or
+#            ProgramData with a Valid Authenticode signature from a publisher
+#            that is not a remote-access vendor (a Microsoft Store alias in
+#            AppData\Local\Microsoft\WindowsApps is followed to the real exe
+#            in its package), or
+#   Missing: every action names an .exe that no longer exists (left over from
+#            an uninstalled app; the entry does nothing).
+# In both cases the program must not be a script host, interpreter or LOLBin,
+# the arguments must name no script, DLL, URL or UNC path, and the path must
+# be literal: a %VARIABLE% would expand for the account running the scan, not
+# the profile the entry belongs to. Anything else keeps the old behaviour.
+$script:SccSignatureReader=$null   # tests: scriptblock(path) -> @{Status;Subject}
+$script:SccAppxResolver=$null      # tests: scriptblock(familyName) -> install folders
+$script:SccSignatureCache=@{}
+$script:SccAppxPackages=$null
+$script:SccScriptHostLeaf='(?i)^(wscript|cscript|mshta|powershell|powershell_ise|pwsh|cmd|rundll32|regsvr32|msiexec|bitsadmin|certutil|curl|wget|node|python|pythonw|py|pyw|java|javaw|autoit3|autoit3_x64|autohotkey|autohotkey32|autohotkey64|autohotkeyu32|autohotkeyu64|wmic|forfiles|conhost|schtasks|msbuild|installutil|regasm|regsvcs|cmstp|hh|scriptrunner|bash|wsl|explorer|msxsl|odbcconf|pcalua|mavinject)\.exe$'
+$script:SccScriptArgPattern='(?i)(\.(vbs|vbe|js|jse|wsf|wsh|hta|ps1|psm1|psd1|bat|cmd|py|pyw|jar|au3|ahk|a3x|dll|ocx|cpl|scr|lnk|sct)\b|https?://|\\\\[^\\]+\\)'
+$script:SccRemoteVendorSigner='(?i)(ConnectWise|ScreenConnect|AnyDesk|TeamViewer|Splashtop|RustDesk|Zoho|ManageEngine|AdventNet|Atera|Kaseya|N-able|SolarWinds|NinjaRMM|NinjaOne|Datto|Syncro|Pulseway|MSP360|Action1|LogMeIn|GoTo|NetSupport|Remote Utilities|Usoris|Famatech|Radmin|AeroAdmin|Ammyy|Supremo|Nanosystems|DWService|Mesh|Level Software|Tactical|RealVNC|uvnc|GlavSoft|Iperius|ITarian|Comodo|SimpleHelp|Bomgar|BeyondTrust|Dameware|ISL Online|Xlab|Getscreen|RemotePC|IDrive|HopToDesk|Parsec|Chrome Remote)'
+function Split-SccCommandLine {
+    param([string]$Command)
+    $c=([string]$Command).Trim()
+    if($c -match '^"([^"]+)"\s*(.*)$'){return ,@($matches[1],[string]$matches[2])}
+    if($c -match '^(.+?\.exe)(?=\s|$)\s*(.*)$'){return ,@($matches[1],[string]$matches[2])}
+    return ,@($c,'')
+}
+function Get-SccFileSignature {
+    param([string]$Path)
+    $key=$Path.ToLowerInvariant()
+    if($script:SccSignatureCache.ContainsKey($key)){return $script:SccSignatureCache[$key]}
+    $result=$null
+    try {
+        if($script:SccSignatureReader){$result=& $script:SccSignatureReader $Path}
+        else {
+            $sig=Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+            $subject=if($sig.SignerCertificate){[string]$sig.SignerCertificate.Subject}else{''}
+            $result=[pscustomobject]@{Status=[string]$sig.Status;Subject=$subject}
+        }
+    } catch { $result=[pscustomobject]@{Status='Error';Subject=''} }
+    $script:SccSignatureCache[$key]=$result
+    return $result
+}
+function Get-SccSignerName {
+    param([string]$Subject)
+    if($Subject -match '(?:^|,\s*)O="([^"]+)"'){return $matches[1]}
+    if($Subject -match '(?:^|,\s*)O=([^,]+)'){return $matches[1].Trim()}
+    if($Subject -match '(?:^|,\s*)CN="([^"]+)"'){return $matches[1]}
+    if($Subject -match '(?:^|,\s*)CN=([^,]+)'){return $matches[1].Trim()}
+    return ''
+}
+function Resolve-SccStoreAlias {
+    # AppData\Local\Microsoft\WindowsApps\<PackageFamilyName>\<name>.exe is a
+    # zero-byte app execution alias; the signed program is in the package.
+    param([string]$Path)
+    if($Path -notmatch '(?i)\\AppData\\Local\\Microsoft\\WindowsApps\\([^\\]+_[a-z0-9]{13})\\([^\\]+\.exe)$'){return $null}
+    $family=$matches[1]; $leaf=$matches[2]
+    $folders=@()
+    try {
+        if($script:SccAppxResolver){$folders=@(& $script:SccAppxResolver $family)}
+        else {
+            if($null -eq $script:SccAppxPackages) {
+                $all=@(); try{$all=@(Get-AppxPackage -AllUsers -ErrorAction Stop)}catch{try{$all=@(Get-AppxPackage -ErrorAction Stop)}catch{$all=@()}}
+                $script:SccAppxPackages=@($all | Where-Object {[string]$_.Status -eq 'Ok' -and $_.InstallLocation} | ForEach-Object {[pscustomobject]@{Family=[string]$_.PackageFamilyName;Folder=[string]$_.InstallLocation}})
+            }
+            $folders=@($script:SccAppxPackages | Where-Object {$_.Family -ieq $family} | ForEach-Object {$_.Folder})
+        }
+    } catch { $folders=@() }
+    foreach($folder in $folders){ if(-not $folder){continue}; $real=Join-Path $folder $leaf; if(Test-Path -LiteralPath $real -PathType Leaf){return $real} }
+    return $null
+}
+function Get-SccStartupVerdict {
+    # Returns @{Verdict='Signed'|'Missing';Program;Signer} or $null ("keep the
+    # normal heuristic"). See the note above.
+    param([string]$Command)
+    if([string]::IsNullOrWhiteSpace($Command)){return $null}
+    $programs=New-Object System.Collections.ArrayList; $signers=New-Object System.Collections.ArrayList
+    $missing=0; $signed=0
+    foreach($action in @($Command -split ' \| ')) {
+        $parts=Split-SccCommandLine $action
+        $exe=[string]$parts[0]; $argText=[string]$parts[1]
+        if($exe -match '%' -or $exe -notmatch '^[A-Za-z]:\\' -or $exe -notmatch '(?i)\.exe$'){return $null}
+        try{$exe=[IO.Path]::GetFullPath($exe)}catch{return $null}
+        if($exe -notmatch '(?i)\\AppData\\(Local|Roaming|LocalLow)\\|^[A-Za-z]:\\ProgramData\\'){return $null}
+        if($exe -match '(?i)\\Temp\\|\\Users\\Public\\|\\Downloads\\|\\Desktop\\'){return $null}
+        if((Split-Path $exe -Leaf) -match $script:SccScriptHostLeaf){return $null}
+        if($argText -match $script:SccScriptArgPattern){return $null}
+        $item=$null
+        try { $item=Get-Item -LiteralPath $exe -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { $missing++; [void]$programs.Add($exe); continue }
+        catch { return $null }
+        if($item.PSIsContainer){return $null}
+        $check=$exe
+        if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $check=Resolve-SccStoreAlias $exe; if(-not $check){return $null} }
+        $sig=Get-SccFileSignature $check
+        if(-not $sig -or [string]$sig.Status -ne 'Valid'){return $null}
+        $signer=Get-SccSignerName ([string]$sig.Subject)
+        if(-not $signer -or $signer -match $script:SccRemoteVendorSigner){return $null}
+        $signed++; [void]$programs.Add($check); if(-not $signers.Contains($signer)){[void]$signers.Add($signer)}
+    }
+    $verdict=if($signed -gt 0 -and $missing -eq 0){'Signed'}elseif($missing -gt 0 -and $signed -eq 0){'Missing'}else{$null}
+    if(-not $verdict){return $null}
+    [pscustomobject]@{Verdict=$verdict;Program=(@($programs.ToArray()) -join ' | ');Signer=(@($signers.ToArray()) -join ', ')}
+}
+function New-SccNotFlagged {
+    param([string]$Kind,[string]$Target,[string]$Command,$Verdict)
+    $reason=if($Verdict.Verdict -eq 'Missing'){'Program file no longer exists (left over from an uninstalled app); the entry does nothing'}else{'Program has a valid digital signature; not a removal candidate'}
+    [pscustomobject]@{Kind=$Kind;Target=$Target;Command=$Command;Verdict=$Verdict.Verdict;Program=$Verdict.Program;Signer=$Verdict.Signer;Reason=$reason}
+}
 function Get-SccTaskEvidence {
     param([string]$XmlDirectory)
     $items=New-Object System.Collections.ArrayList
     $findings=New-Object System.Collections.ArrayList
     $errors=New-Object System.Collections.ArrayList
-    try { $tasks=@(Get-ScheduledTask -ErrorAction Stop) } catch { return [pscustomobject]@{Items=@();Findings=@();Errors=@('Get-ScheduledTask: '+$_.Exception.Message)} }
+    $notFlagged=New-Object System.Collections.ArrayList
+    try { $tasks=@(Get-ScheduledTask -ErrorAction Stop) } catch { return [pscustomobject]@{Items=@();Findings=@();NotFlagged=@();Errors=@('Get-ScheduledTask: '+$_.Exception.Message)} }
     foreach($task in $tasks) {
         $command=Get-SccTaskCommand $task
         [void]$items.Add([pscustomobject]@{TaskName=[string]$task.TaskName;TaskPath=[string]$task.TaskPath;State=[string]$task.State;RunAs=[string]$task.Principal.UserId;Command=$command})
@@ -89,6 +202,8 @@ function Get-SccTaskEvidence {
         $pattern='(?i)(wscript|cscript|mshta|powershell|pwsh|rundll32|regsvr32|bitsadmin|certutil|\.vbs\b|\.vbe\b|\.ps1\b|\.js\b|\.jse\b|\.wsf\b|\.hta\b|\\AppData\\|\\Temp\\|\\Users\\Public\\|ProgramData)'
         $candidate=if($microsoft){$command -match '(?i)(wscript|cscript|mshta|powershell|pwsh|\.vbs\b|\.vbe\b|\.ps1\b|\.js\b|\.jse\b|\.wsf\b|\.hta\b|\\AppData\\|\\Temp\\|\\Users\\Public\\)'}else{$command -match $pattern}
         if(-not $candidate){continue}
+        $trusted=Get-SccStartupVerdict $command
+        if($trusted){[void]$notFlagged.Add((New-SccNotFlagged -Kind 'ScheduledTask' -Target ([string]$task.TaskPath+[string]$task.TaskName) -Command $command -Verdict $trusted));continue}
         try {
             $xml=[string](Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop)
             $sha=[Security.Cryptography.SHA256]::Create()
@@ -99,7 +214,7 @@ function Get-SccTaskEvidence {
             [void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'ScheduledTask' ([string]$task.TaskPath+[string]$task.TaskName));Kind='ScheduledTask';Target=([string]$task.TaskPath+[string]$task.TaskName);Command=$command;Reason='Script-host or unusual task action heuristic; review evidence only';ReviewOnly=[bool]$microsoft;Details=$details})
         } catch {[void]$errors.Add(('Task XML {0}{1}: {2}' -f $task.TaskPath,$task.TaskName,$_.Exception.Message))}
     }
-    [pscustomobject]@{Items=@($items.ToArray());Findings=@($findings.ToArray());Errors=@($errors.ToArray())}
+    [pscustomobject]@{Items=@($items.ToArray());Findings=@($findings.ToArray());NotFlagged=@($notFlagged.ToArray());Errors=@($errors.ToArray())}
 }
 function Get-SccProfileRoots {
     $roots=New-Object System.Collections.ArrayList
@@ -132,6 +247,7 @@ function Test-SccAutorunValue {
 function Get-SccRegistryEvidence {
     param([scriptblock]$ValueReader=$null)
     $rows=New-Object System.Collections.ArrayList; $findings=New-Object System.Collections.ArrayList; $errors=New-Object System.Collections.ArrayList
+    $notFlagged=New-Object System.Collections.ArrayList
     $keys=New-Object System.Collections.ArrayList
     foreach($p in $script:RegistryRoots){[void]$keys.Add([pscustomobject]@{Path=$p;Profile=$null;UserKey=$false})}
     $profileResult=Get-SccProfileRoots
@@ -164,7 +280,9 @@ function Get-SccRegistryEvidence {
                     $row=[pscustomobject]@{RegistryPath=$removalPath;ValueName=$name;OriginalValue=$value;ValueKind=$kind;UserName=$(if($entry.Profile){$entry.Profile.Name}else{$null});SID=$(if($entry.Profile){$entry.Profile.Sid}else{$null});HivePath=$keyPath}
                     [void]$rows.Add($row)
                     $special=($keyPath -match '(?i)Winlogon|\\Windows$|\\Environment$')
-                    if(Test-SccSuspiciousCommand $value){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'RunKey' $identity);Kind='RunKey';Target=$identity;Command=$value;Reason='Suspicious autorun command/path heuristic; review evidence only';ReviewOnly=[bool]$special;Details=[pscustomobject]@{RegistryPath=$removalPath;ValueName=$name;OriginalValue=$value;ValueKind=$kind;UserName=$row.UserName;SID=$row.SID}})}
+                    $trusted=$null; if(-not $special -and (Test-SccSuspiciousCommand $value)){$trusted=Get-SccStartupVerdict $value}
+                    if($trusted){[void]$notFlagged.Add((New-SccNotFlagged -Kind 'RunKey' -Target $identity -Command $value -Verdict $trusted))}
+                    elseif(Test-SccSuspiciousCommand $value){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'RunKey' $identity);Kind='RunKey';Target=$identity;Command=$value;Reason='Suspicious autorun command/path heuristic; review evidence only';ReviewOnly=[bool]$special;Details=[pscustomobject]@{RegistryPath=$removalPath;ValueName=$name;OriginalValue=$value;ValueKind=$kind;UserName=$row.UserName;SID=$row.SID}})}
                 }
             } else {
                 if(-not (Test-Path -LiteralPath $keyPath)){continue}
@@ -179,12 +297,14 @@ function Get-SccRegistryEvidence {
                     $row=[pscustomobject]@{RegistryPath=$removalPath;ValueName=[string]$name;OriginalValue=$value;ValueKind=$kind;UserName=$(if($entry.Profile){$entry.Profile.Name}else{$null});SID=$(if($entry.Profile){$entry.Profile.Sid}else{$null});HivePath=$keyPath}
                     [void]$rows.Add($row)
                     $special=($keyPath -match '(?i)Winlogon|\\Windows$|\\Environment$')
-                    if(Test-SccSuspiciousCommand $value){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'RunKey' $identity);Kind='RunKey';Target=$identity;Command=$value;Reason='Suspicious autorun command/path heuristic; review evidence only';ReviewOnly=[bool]$special;Details=[pscustomobject]@{RegistryPath=$removalPath;ValueName=[string]$name;OriginalValue=$value;ValueKind=$kind;UserName=$row.UserName;SID=$row.SID}})}
+                    $trusted=$null; if(-not $special -and (Test-SccSuspiciousCommand $value)){$trusted=Get-SccStartupVerdict $value}
+                    if($trusted){[void]$notFlagged.Add((New-SccNotFlagged -Kind 'RunKey' -Target $identity -Command $value -Verdict $trusted))}
+                    elseif(Test-SccSuspiciousCommand $value){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'RunKey' $identity);Kind='RunKey';Target=$identity;Command=$value;Reason='Suspicious autorun command/path heuristic; review evidence only';ReviewOnly=[bool]$special;Details=[pscustomobject]@{RegistryPath=$removalPath;ValueName=[string]$name;OriginalValue=$value;ValueKind=$kind;UserName=$row.UserName;SID=$row.SID}})}
                 }
             }
         } catch {[void]$errors.Add(('Registry {0}: {1}' -f $keyPath,$_.Exception.Message))}
     }
-    [pscustomobject]@{Items=@($rows.ToArray());Findings=@($findings.ToArray());Errors=@($errors.ToArray());ProfileErrors=@($profileResult.Errors)}
+    [pscustomobject]@{Items=@($rows.ToArray());Findings=@($findings.ToArray());NotFlagged=@($notFlagged.ToArray());Errors=@($errors.ToArray());ProfileErrors=@($profileResult.Errors)}
 }
 function Resolve-SccStartupTarget {
     param([string]$Path)
@@ -199,6 +319,7 @@ function Resolve-SccStartupTarget {
 function Get-SccStartupEvidence {
     param([object[]]$Profiles,[scriptblock]$ShortcutResolver=$null,[string]$CommonDirectory='')
     $rows=New-Object System.Collections.ArrayList; $findings=New-Object System.Collections.ArrayList; $errors=New-Object System.Collections.ArrayList
+    $notFlagged=New-Object System.Collections.ArrayList
     $dirs=New-Object System.Collections.ArrayList
     $common=if($CommonDirectory){$CommonDirectory}else{[Environment]::GetFolderPath('CommonStartup')}; if($common){[void]$dirs.Add([pscustomobject]@{Path=$common;User=$null;SID=$null})}
     foreach($profile in $Profiles){$dir=Join-Path $profile.ProfilePath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup';[void]$dirs.Add([pscustomobject]@{Path=$dir;User=$profile.Name;SID=$profile.Sid})}
@@ -212,11 +333,13 @@ function Get-SccStartupEvidence {
                 $row=[pscustomobject]@{FilePath=[string]$file.FullName;Length=$file.Length;CreatedUtc=$file.CreationTimeUtc;ModifiedUtc=$file.LastWriteTimeUtc;SHA256=$hash;ResolvedTarget=$target;User=$dir.User;SID=$dir.SID}
                 [void]$rows.Add($row)
                 $suspicious=($target -match '(?i)(wscript|cscript|mshta|powershell|pwsh|\.vbs\b|\.vbe\b|\.ps1\b|\.js\b|\.jse\b|\.wsf\b|\.hta\b|\\AppData\\|\\Temp\\|\\Users\\Public\\)')
-                if($suspicious){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'StartupFile' $file.FullName);Kind='StartupFile';Target=[string]$file.FullName;Command=$target;Reason='Startup shortcut/file resolves to script host or user-writable path heuristic; review only';ReviewOnly=[bool]($file.PSIsContainer -or -not $hash);Details=[pscustomobject]@{FilePath=[string]$file.FullName;SHA256=$hash;ResolvedTarget=$target}})}
+                $trusted=$null; if($suspicious){$trusted=Get-SccStartupVerdict $target}
+                if($trusted){[void]$notFlagged.Add((New-SccNotFlagged -Kind 'StartupFile' -Target ([string]$file.FullName) -Command $target -Verdict $trusted))}
+                elseif($suspicious){[void]$findings.Add([pscustomobject]@{Id=(Get-SccStableId 'StartupFile' $file.FullName);Kind='StartupFile';Target=[string]$file.FullName;Command=$target;Reason='Startup shortcut/file resolves to script host or user-writable path heuristic; review only';ReviewOnly=[bool]($file.PSIsContainer -or -not $hash);Details=[pscustomobject]@{FilePath=[string]$file.FullName;SHA256=$hash;ResolvedTarget=$target}})}
             }
         } catch {[void]$errors.Add(('Startup folder {0}: {1}' -f $dir.Path,$_.Exception.Message))}
     }
-    [pscustomobject]@{Items=@($rows.ToArray());Findings=@($findings.ToArray());Errors=@($errors.ToArray())}
+    [pscustomobject]@{Items=@($rows.ToArray());Findings=@($findings.ToArray());NotFlagged=@($notFlagged.ToArray());Errors=@($errors.ToArray())}
 }
 function Get-SccHiddenTaskEvidence {
     param([object[]]$Tasks,[string]$TaskRoot='',[string]$CacheRoot='Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree')
@@ -400,6 +523,8 @@ function Get-SccPersistenceInventory {
     $sections.ScheduledTasks=New-SccSection -Items $task.Items -Errors $task.Errors
     $sections.TaskXml=New-SccSection -Items @($task.Findings | ForEach-Object {$_.Details}) -Errors $task.Errors
     foreach($f in $task.Findings){[void]$findings.Add($f)};foreach($e in $task.Errors){[void]$errors.Add($e)}
+    $notFlaggedAll=New-Object System.Collections.ArrayList
+    foreach($s in @(Get-SccPropertyValue $task 'NotFlagged')){if($null -ne $s){[void]$notFlaggedAll.Add($s)}}
     Write-Host 'SCC_PERSISTENCE_SECTION|RunKeys'
     $registry=Get-SccRegistryEvidence
     Write-Host 'SCC_PERSISTENCE_DONE|RunKeys'
@@ -413,11 +538,14 @@ function Get-SccPersistenceInventory {
     }
     $sections.ProfileCoverage=New-SccSection -Status $(if($registry.ProfileErrors.Count){'Incomplete'}else{'Complete'}) -Items @($coveredSids.ToArray()) -Errors $registry.ProfileErrors
     foreach($f in $registry.Findings){[void]$findings.Add($f)};foreach($e in $registry.Errors){[void]$errors.Add($e)};foreach($e in $registry.ProfileErrors){[void]$errors.Add($e)}
+    foreach($s in @(Get-SccPropertyValue $registry 'NotFlagged')){if($null -ne $s){[void]$notFlaggedAll.Add($s)}}
     Write-Host 'SCC_PERSISTENCE_SECTION|StartupFiles'
     $startup=Get-SccStartupEvidence -Profiles $((Get-SccProfileRoots).Profiles)
     Write-Host 'SCC_PERSISTENCE_DONE|StartupFiles'
     $sections.StartupFiles=New-SccSection -Items $startup.Items -Errors $startup.Errors
     foreach($f in $startup.Findings){[void]$findings.Add($f)};foreach($e in $startup.Errors){[void]$errors.Add($e)}
+    foreach($s in @(Get-SccPropertyValue $startup 'NotFlagged')){if($null -ne $s){[void]$notFlaggedAll.Add($s)}}
+    $sections.StartupEntriesNotFlagged=New-SccSection -Items @($notFlaggedAll.ToArray())
     Write-Host 'SCC_PERSISTENCE_SECTION|HiddenTasks'
     $hidden=Get-SccHiddenTaskEvidence -Tasks $task.Items
     Write-Host 'SCC_PERSISTENCE_DONE|HiddenTasks'
@@ -462,7 +590,7 @@ function Get-SccPersistenceInventory {
     if($TotalTimeoutSeconds -gt 0 -and $started.Elapsed.TotalSeconds -ge $TotalTimeoutSeconds){[void]$errors.Add('Overall collection exceeded configured time budget; later sections may be partial')}
     $status=if($errors.Count){'Incomplete'}else{'Complete'}
     $runId=Split-Path (Split-Path $OutDir -Parent) -Leaf
-    $result=[pscustomobject]@{SchemaVersion=1;RunId=$runId;ComputerName=$env:COMPUTERNAME;GeneratedUtc=[DateTime]::UtcNow.ToString('o');Status=$status;Errors=@($errors.ToArray());Sections=[pscustomobject]$sections;Findings=@($findings.ToArray());Counts=[pscustomobject]@{Findings=$findings.Count;ScriptFiles=$scripts.Items.Count}}
+    $result=[pscustomobject]@{SchemaVersion=1;RunId=$runId;ComputerName=$env:COMPUTERNAME;GeneratedUtc=[DateTime]::UtcNow.ToString('o');Status=$status;Errors=@($errors.ToArray());Sections=[pscustomobject]$sections;Findings=@($findings.ToArray());Counts=[pscustomobject]@{Findings=$findings.Count;StartupEntriesNotFlagged=$notFlaggedAll.Count;ScriptFiles=$scripts.Items.Count}}
     Write-Host 'SCC_PERSISTENCE_SECTION|WriteInventory'
     $json=ConvertTo-Json -InputObject $result -Depth 12
     Write-SccInventoryFile -Path $inventoryFile -Text $json

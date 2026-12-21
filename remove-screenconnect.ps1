@@ -604,7 +604,16 @@ if ($leftoverItemsProp -and $null -ne $leftoverItemsProp.Value) {
     })
 }
 
-if ($scInstances.Count -eq 0 -and $plannedInstallerFiles.Count -eq 0 -and $plannedLeftoverItems.Count -eq 0) {
+# Hidden remote-management agents the review approved. Re-checked before anything changes.
+$agentRemovalsProp = $plan.PSObject.Properties['AgentRemovals']
+$plannedAgentRemovals = @()
+if ($agentRemovalsProp -and $null -ne $agentRemovalsProp.Value) {
+    $plannedAgentRemovals = @($agentRemovalsProp.Value | Where-Object {
+        $null -ne $_ -and -not ($_ -is [pscustomobject] -and @($_.PSObject.Properties).Count -eq 0)
+    })
+}
+
+if ($scInstances.Count -eq 0 -and $plannedInstallerFiles.Count -eq 0 -and $plannedLeftoverItems.Count -eq 0 -and $plannedAgentRemovals.Count -eq 0) {
     Write-Log "No ScreenConnect instances marked for removal in plan" 'Warn'
     exit 0
 }
@@ -613,6 +622,7 @@ Write-Log "Plan decision: $($plan.Decision)"
 Write-Log "ScreenConnect instances to process: $($scInstances.Count)"
 Write-Log "ScreenConnect installer files to process: $($plannedInstallerFiles.Count)"
 Write-Log "Leftover folders to process: $($plannedLeftoverItems.Count)"
+Write-Log "Hidden remote-management agents to remove: $($plannedAgentRemovals.Count)"
 
 # -----------------------------------------------------------------------------
 # FIX 1: per-entry product verification
@@ -2617,6 +2627,313 @@ function Invoke-LeftoverQuarantine {
 }
 
 # -----------------------------------------------------------------------------
+# Hidden remote-management agents the review approved (a ManageEngine Endpoint
+# Central agent the detector marked FOUND). The plan only SELECTS: the folder,
+# services, product codes and registry key are all checked again here.
+# Order: the agent's own uninstaller (msiexec /x, bounded), then stop and delete
+# every service or driver whose program is inside the agent folder, stop what
+# runs from it, remove tasks/Run entries that point into it, move the folder to
+# quarantine, back up and remove the agent's registry key.
+# -----------------------------------------------------------------------------
+$script:ManageEngineKnownProductCodes = @('{6AD2231F-FF48-4D59-AC26-405AFAE23DB7}')
+$script:ManageEngineAgentKeys = @(
+    'HKLM:\SOFTWARE\WOW6432Node\AdventNet\DesktopCentral\DCAgent',
+    'HKLM:\SOFTWARE\AdventNet\DesktopCentral\DCAgent')
+# Tests only: GetServices, GetUninstallEntry, RunProcess, ScCommand, ExportKey.
+$script:AgentTestHooks = $null
+
+function ConvertTo-ServiceBinaryPath {
+    param([string]$ImagePath)
+    if ([string]::IsNullOrWhiteSpace($ImagePath)) { return $null }
+    $t = $ImagePath.Trim()
+    $raw = $null
+    if ($t.StartsWith('"')) {
+        $end = $t.IndexOf('"', 1)
+        if ($end -gt 1) { $raw = $t.Substring(1, $end - 1) }
+    } else {
+        $m = [regex]::Match($t, '(?i)^(.+?\.(exe|sys|dll))(\s|$)')
+        $raw = if ($m.Success) { $m.Groups[1].Value } else { $t }
+    }
+    if (-not $raw) { return $null }
+    $raw = Expand-Env $raw
+    $winDir = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
+    if ($raw -match '^\\\?\?\\([A-Za-z]:\\.*)$') { $raw = $Matches[1] }
+    elseif ($raw -match '(?i)^\\SystemRoot\\(.*)$') { $raw = Join-Path $winDir $Matches[1] }
+    elseif ($raw -match '(?i)^System32\\') { $raw = Join-Path $winDir $raw }
+    if ($raw -notmatch '^[A-Za-z]:\\') { return $null }
+    try { return [System.IO.Path]::GetFullPath($raw) } catch { return $null }
+}
+
+function Get-ServicesInFolder {
+    # Every service AND kernel driver whose program file is inside $Folder,
+    # read from the registry (Get-Service does not list drivers).
+    param([string]$Folder)
+    if ($script:AgentTestHooks -and $script:AgentTestHooks.GetServices) { return @(& $script:AgentTestHooks.GetServices $Folder) }
+    $out = New-Object System.Collections.ArrayList
+    $prefix = $Folder.TrimEnd([char]92) + '\'
+    foreach ($key in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction Stop)) {
+        $p = $null
+        try { $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction Stop } catch { continue }
+        $ip = $p.PSObject.Properties['ImagePath']
+        if (-not $ip) { continue }
+        $bin = ConvertTo-ServiceBinaryPath ([string]$ip.Value)
+        if (-not $bin -or -not $bin.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $typeProp = $p.PSObject.Properties['Type']
+        $typeVal = 0
+        if ($typeProp) { try { $typeVal = [int]$typeProp.Value } catch { $typeVal = 0 } }
+        [void]$out.Add([pscustomobject]@{ Name = [string]$key.PSChildName; Binary = $bin; IsDriver = (($typeVal -band 0x3) -ne 0) })
+    }
+    return @($out.ToArray())
+}
+
+function Get-AgentUninstallEntry {
+    param([string]$ProductCode)
+    if ($script:AgentTestHooks -and $script:AgentTestHooks.GetUninstallEntry) { return (& $script:AgentTestHooks.GetUninstallEntry $ProductCode) }
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        $k = Join-Path $root $ProductCode
+        if (-not (Test-Path -LiteralPath $k)) { continue }
+        $p = Get-ItemProperty -LiteralPath $k -ErrorAction Stop
+        $get = { param($n) $pp = $p.PSObject.Properties[$n]; if ($pp) { [string]$pp.Value } else { '' } }
+        return [pscustomobject]@{ KeyPath = $k; DisplayName = (& $get 'DisplayName'); Publisher = (& $get 'Publisher'); UninstallString = (& $get 'UninstallString'); ModifyPath = (& $get 'ModifyPath') }
+    }
+    return $null
+}
+
+function Test-PlannedAgentRemoval {
+    # Ok + what to remove, Ok + 'AlreadyAbsent', or not Ok + why.
+    param($Entry)
+    $dir = $null
+    $fail = { param($why) [pscustomobject]@{ Ok = $false; Reason = $why; InstallDir = $dir; Services = @(); ProductCodes = @(); RegistryKey = $null } }
+    $kind = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'Kind')
+    if ($kind -ne 'ManageEngineAgent') { return (& $fail ("Unknown agent kind '" + $kind + "'")) }
+    $dirRaw = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'InstallDir')
+    if ($dirRaw -notmatch '^[A-Za-z]:\\.') { return (& $fail 'Agent folder is not a full local path') }
+    try { $dir = [System.IO.Path]::GetFullPath($dirRaw).TrimEnd([char]92) } catch { return (& $fail 'Agent folder path is not valid') }
+    if ((Split-Path -Leaf $dir) -notmatch '^(?i)(UEMS_Agent|DesktopCentral_Agent)$') { return (& $fail 'Folder is not named UEMS_Agent or DesktopCentral_Agent') }
+    $winDir = if ($env:SystemRoot) { $env:SystemRoot.TrimEnd([char]92) } else { 'C:\Windows' }
+    if ($dir.StartsWith($winDir + '\', [System.StringComparison]::OrdinalIgnoreCase) -or $dir -match '(?i)^[A-Za-z]:\\Users\\') { return (& $fail 'Agent folder is inside Windows or a user profile') }
+    $exists = Test-Path -LiteralPath $dir
+    if ($exists) {
+        $driveRoot = [System.IO.Path]::GetPathRoot($dir)
+        if (-not (Test-PathContained -Root $driveRoot -Candidate $dir)) { return (& $fail 'Agent folder, or a folder above it, is a link or junction') }
+        if (-not (Get-Item -LiteralPath $dir -Force).PSIsContainer) { return (& $fail 'Agent path is a file, not a folder') }
+    }
+    $services = @(Get-ServicesInFolder -Folder $dir)
+    $proof = (Test-Path -LiteralPath (Join-Path $dir 'bin\dcagentservice.exe') -PathType Leaf) -or
+             (@($services | Where-Object { (Split-Path -Leaf ([string]$_.Binary)) -ieq 'dcagentservice.exe' }).Count -gt 0)
+    if (($exists -or $services.Count -gt 0) -and -not $proof) { return (& $fail 'No ManageEngine agent program (bin\dcagentservice.exe) in that folder or its services') }
+
+    $codes = New-Object System.Collections.ArrayList
+    foreach ($c in @(Get-EntryPropertySafe -Instance $Entry -PropertyName 'ProductCodes')) {
+        if ($null -eq $c -or [string]::IsNullOrWhiteSpace([string]$c)) { continue }
+        $code = ([string]$c).Trim().ToUpperInvariant()
+        if ($code -notmatch '^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$') { return (& $fail ('Product code is not a GUID: ' + $c)) }
+        $u = Get-AgentUninstallEntry -ProductCode $code
+        if (-not $u) { continue }
+        $cmd = [string]$u.UninstallString + ' ' + [string]$u.ModifyPath
+        if ($cmd -notmatch '(?i)msiexec' -or $cmd.ToUpperInvariant().IndexOf($code) -lt 0) { return (& $fail ('Uninstall entry ' + $code + ' is not a Windows Installer entry')) }
+        $known = $script:ManageEngineKnownProductCodes -contains $code
+        $byService = @($services | Where-Object { [string]$_.Name -ieq [string]$u.DisplayName }).Count -gt 0
+        if (-not ($known -or $byService)) { return (& $fail ('Uninstall entry ' + $code + ' (' + $u.DisplayName + ') does not belong to the agent')) }
+        if (-not $codes.Contains($code)) { [void]$codes.Add($code) }
+    }
+
+    $regKey = [string](Get-EntryPropertySafe -Instance $Entry -PropertyName 'RegistryKey')
+    if ($regKey) {
+        $match = @($script:ManageEngineAgentKeys | Where-Object { $_ -ieq $regKey })
+        if ($match.Count -eq 0) { return (& $fail ('Registry key is not the agent''s own DCAgent key: ' + $regKey)) }
+        $regKey = $match[0]
+        if (-not (Test-Path -LiteralPath $regKey)) { $regKey = $null }
+    } else { $regKey = $null }
+
+    $result = [pscustomobject]@{ Ok = $true; Reason = 'Verified'; InstallDir = $dir; Exists = $exists; Services = @($services); ProductCodes = @($codes.ToArray()); RegistryKey = $regKey }
+    if (-not $exists -and $services.Count -eq 0 -and $codes.Count -eq 0 -and -not $regKey) { $result.Reason = 'AlreadyAbsent' }
+    return $result
+}
+
+function Invoke-AgentScCommand {
+    # sc.exe stop / delete for a service or driver; returns the exit code.
+    param([string]$Verb, [string]$Name)
+    if ($script:AgentTestHooks -and $script:AgentTestHooks.ScCommand) { return [int](& $script:AgentTestHooks.ScCommand $Verb $Name) }
+    $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+    $r = Run-BoundedProcess -FilePath $sc -Arguments ($Verb + ' "' + $Name + '"') -TimeoutMs 60000
+    if ($r.TimedOut) { return -1 }
+    return [int]$r.ExitCode
+}
+
+function Remove-AgentRegistryKey {
+    # Exports the key into quarantine, checks the export, then deletes the key.
+    param([string]$KeyPath, [string]$InstanceId, [int]$Number)
+    $q = Get-QuarantineDir -WorkDir $WorkDir -Prepare
+    $file = Join-Path $q ('agent-' + $Number + '-DCAgent.reg')
+    $regPath = $KeyPath -replace '^HKLM:\\', 'HKLM\'
+    if ($script:AgentTestHooks -and $script:AgentTestHooks.ExportKey) { $ok = [bool](& $script:AgentTestHooks.ExportKey $regPath $file) }
+    else {
+        $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
+        $r = Run-BoundedProcess -FilePath $reg -Arguments ('export "' + $regPath + '" "' + $file + '" /y /reg:64') -TimeoutMs 60000
+        $ok = (-not $r.TimedOut -and $r.ExitCode -eq 0)
+    }
+    $okFile = $ok -and (Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Item -LiteralPath $file).Length -gt 0) -and ((Get-Content -LiteralPath $file -Raw -Encoding Unicode) -match '(?i)\[HKEY_LOCAL_MACHINE\\')
+    if (-not $okFile) {
+        Write-Log "  Could not back up $KeyPath; the key was left in place." 'Error'
+        Add-ManifestEntry -InstanceId $InstanceId -Action 'BackupRegistryKey' -Target $KeyPath -Result 'Failed' -Details 'reg export did not produce a readable file'
+        return $false
+    }
+    Add-ManifestEntry -InstanceId $InstanceId -Action 'BackupRegistryKey' -Target $KeyPath -Result 'Success' -Details 'Exported before removal' -DestinationPath $file
+    Remove-Item -LiteralPath $KeyPath -Recurse -Force -ErrorAction Stop
+    Add-ManifestEntry -InstanceId $InstanceId -Action 'RemoveRegistryKey' -Target $KeyPath -Result 'Success' -Details ('Backup: ' + $file)
+    Write-Log "  Registry key removed (backup in quarantine): $KeyPath"
+    # Empty parents (AdventNet\DesktopCentral, AdventNet) go too; anything else stays.
+    $parent = Split-Path -Parent $KeyPath
+    foreach ($i in 1..2) {
+        if ($parent -notmatch '(?i)\\AdventNet(\\DesktopCentral)?$' -or -not (Test-Path -LiteralPath $parent)) { break }
+        $pk = Get-Item -LiteralPath $parent -ErrorAction Stop
+        if ($pk.SubKeyCount -gt 0 -or $pk.ValueCount -gt 0) { break }
+        Remove-Item -LiteralPath $parent -Force -ErrorAction Stop
+        $parent = Split-Path -Parent $parent
+    }
+    return $true
+}
+
+function Invoke-AgentRemoval {
+    # Removes every approved agent. Returns $false when any step failed or
+    # something of the agent is still there (the run then exits nonzero).
+    param([object[]]$Entries)
+    $allOk = $true
+    $n = 0
+    foreach ($entry in @($Entries)) {
+        $n++
+        $id = 'agent-removal-' + $n
+        try {
+            $check = Test-PlannedAgentRemoval -Entry $entry
+            $shown = if ($check.InstallDir) { $check.InstallDir } else { 'N/A' }
+            if (-not $check.Ok) {
+                Write-Log "  Agent NOT removed: ${shown}: $($check.Reason)" 'Error'
+                Add-ManifestEntry -InstanceId $id -Action 'AgentVerification' -Target $shown -Result 'Failed' -Details $check.Reason
+                $allOk = $false
+                continue
+            }
+            if ($check.Reason -eq 'AlreadyAbsent') {
+                Write-Log "  Agent already gone: $shown"
+                Add-ManifestEntry -InstanceId $id -Action 'AgentRemoval' -Target $shown -Result 'Skipped' -Details 'Nothing of the agent is left (folder, services, uninstall entry, registry key)'
+                continue
+            }
+            $svcNames = @($check.Services | ForEach-Object { [string]$_.Name + $(if ($_.IsDriver) { ' (driver)' } else { '' }) })
+            Write-Log ("  Agent folder: " + $shown)
+            Write-Log ("  Services and drivers: " + $(if ($svcNames.Count) { $svcNames -join ', ' } else { 'none' }))
+            Write-Log ("  Uninstall entries: " + $(if (@($check.ProductCodes).Count) { @($check.ProductCodes) -join ', ' } else { 'none' }))
+            Write-Log ("  Registry key: " + $(if ($check.RegistryKey) { $check.RegistryKey } else { 'none' }))
+            Add-ManifestEntry -InstanceId $id -Action 'AgentVerification' -Target $shown -Result 'Passed' -Details ('ManageEngine agent; services: ' + ($svcNames -join ', ') + '; product codes: ' + (@($check.ProductCodes) -join ', '))
+            if (-not $Execute) {
+                foreach ($code in @($check.ProductCodes)) { Write-Log "  [DRY-RUN] Would run: msiexec /x $code /qn /norestart"; Add-ManifestEntry -InstanceId $id -Action 'Uninstall' -Target $code -Result 'DryRun' -Details 'Would run the agent''s uninstaller' }
+                foreach ($s in @($check.Services)) { Write-Log "  [DRY-RUN] Would stop and delete: $($s.Name)"; Add-ManifestEntry -InstanceId $id -Action 'DeleteService' -Target $s.Name -Result 'DryRun' -Details 'Would stop and delete' }
+                if ($check.Exists) { Write-Log "  [DRY-RUN] Would quarantine: $shown"; Add-ManifestEntry -InstanceId $id -Action 'Quarantine' -Target $shown -Result 'DryRun' -Details 'Would move the agent folder to quarantine' }
+                if ($check.RegistryKey) { Write-Log "  [DRY-RUN] Would back up and remove: $($check.RegistryKey)"; Add-ManifestEntry -InstanceId $id -Action 'RemoveRegistryKey' -Target $check.RegistryKey -Result 'DryRun' -Details 'Would export to quarantine, then remove' }
+                continue
+            }
+            $failed = $false
+
+            # 1. The agent's own uninstaller.
+            foreach ($code in @($check.ProductCodes)) {
+                $msiLog = Join-Path $WorkDir ('agent-' + $n + '-uninstall-' + ($code -replace '[{}]', '') + '.log')
+                $msiArgs = '/x ' + $code + ' /qn /norestart REBOOT=ReallySuppress /l*v "' + $msiLog + '"'
+                Write-Log "  Running the agent's uninstaller: msiexec $msiArgs"
+                $r = if ($script:AgentTestHooks -and $script:AgentTestHooks.RunProcess) { & $script:AgentTestHooks.RunProcess 'msiexec.exe' $msiArgs } else { Run-BoundedProcess -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -Arguments $msiArgs -TimeoutMs 600000 }
+                $code2 = if ($r.TimedOut) { 'timed out after 10 minutes' } else { 'exit ' + $r.ExitCode }
+                if (-not $r.TimedOut -and @(0, 1605, 1641, 3010) -contains [int]$r.ExitCode) {
+                    Write-Log "    Uninstaller finished ($code2)"
+                    Add-ManifestEntry -InstanceId $id -Action 'Uninstall' -Target $code -Result 'Success' -Details ('msiexec /x ' + $code2) -ExitCode $r.ExitCode
+                } else {
+                    # The agent can block its own uninstall (password protection); the manual steps below still run.
+                    Write-Log "    Uninstaller did not finish ($code2); removing the agent by hand" 'Warn'
+                    Add-ManifestEntry -InstanceId $id -Action 'Uninstall' -Target $code -Result 'Failed' -Details ('msiexec /x ' + $code2 + '; manual removal continues') -ExitCode $r.ExitCode
+                }
+            }
+
+            # 2. Services and drivers inside the folder (read again: the uninstaller may have removed them).
+            $services = @(Get-ServicesInFolder -Folder $check.InstallDir)
+            foreach ($s in $services) {
+                if (-not $s.IsDriver) { if (-not (Stop-ServiceSafe -ServiceName $s.Name -InstanceId $id)) { $failed = $true } }
+                else {
+                    $stopRc = Invoke-AgentScCommand -Verb 'stop' -Name $s.Name
+                    Add-ManifestEntry -InstanceId $id -Action 'StopService' -Target $s.Name -Result $(if (@(0, 1062, 1060) -contains $stopRc) { 'Success' } else { 'Warn' }) -Details ('Driver; sc stop exit ' + $stopRc) -ExitCode $stopRc
+                }
+            }
+            if (Test-Path -LiteralPath $check.InstallDir) {
+                if (-not (Kill-ProcessesForInstance -InstallDir $check.InstallDir -ServiceName '' -InstanceId $id)) { $failed = $true }
+            }
+            $deleted = New-Object System.Collections.ArrayList
+            foreach ($s in $services) {
+                $delRc = Invoke-AgentScCommand -Verb 'delete' -Name $s.Name
+                if (@(0, 1060, 1072) -contains $delRc) {
+                    [void]$deleted.Add([string]$s.Name)
+                    Write-Log ("  Deleted " + $(if ($s.IsDriver) { 'driver' } else { 'service' }) + ": " + $s.Name + $(if ($delRc -eq 1072) { ' (finishes at restart)' } else { '' }))
+                    Add-ManifestEntry -InstanceId $id -Action 'DeleteService' -Target $s.Name -Result 'Success' -Details ('sc delete exit ' + $delRc + $(if ($s.IsDriver) { ' (driver)' } else { '' })) -ExitCode $delRc
+                } else {
+                    Write-Log "  Could not delete $($s.Name) (sc delete exit $delRc)" 'Error'
+                    Add-ManifestEntry -InstanceId $id -Action 'DeleteService' -Target $s.Name -Result 'Failed' -Details ('sc delete exit ' + $delRc) -ExitCode $delRc
+                    $failed = $true
+                }
+            }
+
+            # 3. Scheduled tasks and Run entries that start something from the folder.
+            if (-not (Clean-Persistence -InstallDir $check.InstallDir -InstanceId $id)) { $failed = $true }
+
+            # 4. The folder, to quarantine. A file the driver still holds fails the move; a restart frees it.
+            if (Test-Path -LiteralPath $check.InstallDir) {
+                $outcome = Move-ToQuarantine -SourcePath $check.InstallDir -InstanceId $id -Description 'ManageEngine agent folder' -NoDefer
+                if ($outcome -notin @('MovedNow', 'AlreadyAbsent')) {
+                    Write-Log "  The agent folder could not be moved now (files in use). Restart the PC and run the removal again." 'Error'
+                    $failed = $true
+                }
+            }
+            $parentDir = Split-Path -Parent $check.InstallDir
+            if ($parentDir -and (Test-Path -LiteralPath $parentDir) -and $parentDir -notmatch '(?i)^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData)?\\?$') {
+                if (@(Get-ChildItem -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                    Remove-Item -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue
+                    Add-ManifestEntry -InstanceId $id -Action 'RemoveEmptyFolder' -Target $parentDir -Result $(if (Test-Path -LiteralPath $parentDir) { 'Failed' } else { 'Success' }) -Details 'Empty folder the agent was installed in'
+                }
+            }
+
+            # 5. The agent's registry key (backed up into quarantine first).
+            if ($check.RegistryKey -and (Test-Path -LiteralPath $check.RegistryKey)) {
+                if (-not (Remove-AgentRegistryKey -KeyPath $check.RegistryKey -InstanceId $id -Number $n)) { $failed = $true }
+            }
+
+            # 6. What is left.
+            # A service marked for deletion stays in the registry until the restart: that counts as removed.
+            $left = New-Object System.Collections.ArrayList
+            if (Test-Path -LiteralPath $check.InstallDir) { [void]$left.Add('agent folder') }
+            foreach ($s in @(Get-ServicesInFolder -Folder $check.InstallDir)) {
+                if (-not ($deleted | Where-Object { $_ -ieq [string]$s.Name })) { [void]$left.Add('service ' + $s.Name) }
+            }
+            if ($check.RegistryKey -and (Test-Path -LiteralPath $check.RegistryKey)) { [void]$left.Add('registry key') }
+            # A Windows Installer entry left by a blocked uninstall is hidden and starts nothing once the
+            # folder and services are gone: reported, not counted as a failure.
+            foreach ($code in @($check.ProductCodes)) {
+                if (Get-AgentUninstallEntry -ProductCode $code) {
+                    Write-Log "  Note: the hidden uninstall entry $code is still registered (it starts nothing)." 'Warn'
+                    Add-ManifestEntry -InstanceId $id -Action 'UninstallEntry' -Target $code -Result 'Warn' -Details 'Windows Installer entry still registered after the agent was removed by hand; it starts nothing'
+                }
+            }
+            if ($left.Count -gt 0 -or $failed) {
+                Write-Log ("  Agent NOT fully removed. Left: " + $(if ($left.Count) { $left -join ', ' } else { 'see the failed steps above' })) 'Error'
+                Add-ManifestEntry -InstanceId $id -Action 'AgentRemoval' -Target $shown -Result 'Failed' -Details ('Left: ' + ($left -join ', '))
+                $allOk = $false
+            } else {
+                Write-Log "  Agent removed: $shown"
+                Add-ManifestEntry -InstanceId $id -Action 'AgentRemoval' -Target $shown -Result 'Success' -Details 'Uninstalled; services deleted; folder in quarantine; registry key backed up and removed'
+            }
+        } catch {
+            Write-Log "  Agent removal error: $($_.Exception.Message)" 'Error'
+            Add-ManifestEntry -InstanceId $id -Action 'AgentRemoval' -Target 'N/A' -Result 'Failed' -Details $_.Exception.Message
+            $allOk = $false
+        }
+    }
+    return $allOk
+}
+
+# -----------------------------------------------------------------------------
 # Main processing loop
 # -----------------------------------------------------------------------------
 Write-Section "Processing ScreenConnect instances"
@@ -3005,6 +3322,15 @@ if ($plannedLeftoverItems.Count -gt 0 -and -not $Resume) {
     Write-Section "Leftover remote-tool folders"
     if (-not (Invoke-LeftoverQuarantine -Entries $plannedLeftoverItems)) {
         Write-Log "  One or more leftover folders were not quarantined; see the manifest." 'Error'
+        $overallSuccess = $false
+    }
+}
+
+# Not repeated on -Resume: after a restart, run the removal again (a fresh scan).
+if ($plannedAgentRemovals.Count -gt 0 -and -not $Resume) {
+    Write-Section "Hidden remote-management agents"
+    if (-not (Invoke-AgentRemoval -Entries $plannedAgentRemovals)) {
+        Write-Log "  A hidden agent was not fully removed; see the lines above and the manifest." 'Error'
         $overallSuccess = $false
     }
 }

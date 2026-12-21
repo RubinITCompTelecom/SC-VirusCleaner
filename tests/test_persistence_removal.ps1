@@ -97,6 +97,14 @@ try {
     $before=$state.RemoveCalls
     $r=Invoke-SccPersistenceReview -Inventory (New-Inventory @($task)) -OutDir $out -AllowRemoval $true
     Check ($r.Status -eq 'Declined' -and $state.RemoveCalls -eq $before) 'overflow selection declines with zero mutations'
+    Check (@($r.Errors | Where-Object { $_ -like '*Invalid selection*' -or $_ -like '*out of range*' }).Count -eq 1) 'overflow selection is still recorded as an invalid answer'
+    Remove-Item Function:\global:Read-Host -ErrorAction SilentlyContinue
+    function global:Read-Host { param([string]$Prompt) '' }
+    $r=Invoke-SccPersistenceReview -Inventory (New-Inventory @($task)) -OutDir $out -AllowRemoval $true
+    Check ($r.Status -eq 'Declined' -and $state.RemoveCalls -eq $before -and @($r.Errors).Count -eq 0) 'blank selection keeps everything and is not recorded as an error'
+    function global:Read-Host { param([string]$Prompt) '   ' }
+    $r=Invoke-SccPersistenceReview -Inventory (New-Inventory @($task)) -OutDir $out -AllowRemoval $true
+    Check ($r.Status -eq 'Declined' -and $state.RemoveCalls -eq $before -and @($r.Errors).Count -eq 0) 'spaces-only selection keeps everything and is not recorded as an error'
     Remove-Item Function:\global:Read-Host -ErrorAction SilentlyContinue
     function global:Read-Host { param([string]$Prompt) throw 'EOF' }
     $r=Invoke-SccPersistenceReview -Inventory (New-Inventory @($task)) -OutDir $out -AllowRemoval $true

@@ -224,6 +224,11 @@ if ($RemovalManifest) {
         catch { $removalManifestError = $_.Exception.Message }
     } else { $removalManifestError = 'Manifest file not found.' }
 }
+# Outcome of removing a hidden agent (remove-screenconnect.ps1 Invoke-AgentRemoval).
+$agentOutcomes = @($removalEntries | Where-Object { [string](Get-Prop $_ 'Action') -eq 'AgentRemoval' })
+$agentRemoved = @($agentOutcomes | Where-Object { [string](Get-Prop $_ 'Result') -in @('Success', 'Skipped') })
+$agentNotRemoved = @($agentOutcomes | Where-Object { [string](Get-Prop $_ 'Result') -eq 'Failed' })
+$agentFailedSteps = @($removalEntries | Where-Object { ([string](Get-Prop $_ 'InstanceId')) -like 'agent-removal-*' -and [string](Get-Prop $_ 'Result') -eq 'Failed' -and [string](Get-Prop $_ 'Action') -ne 'AgentRemoval' })
 
 $diffData = $null
 $diffError = $null
@@ -349,6 +354,12 @@ if ($true) {
         $pRows += "<tr><td>$(Fmt (Get-Prop $finding 'Kind'))</td><td>$(Fmt (Get-Prop $finding 'Target'))</td><td>$(Fmt (Get-Prop $finding 'Command'))</td><td>$(Fmt (Get-Prop $finding 'Reason'))</td><td>$(FmtBool (Get-Prop $finding 'ReviewOnly'))</td></tr>`n"
     }
     if (-not $pRows) { $pRows = '<tr><td colspan="5">No findings were recorded. This is not a malware verdict.</td></tr>' }
+    $signedRows = ''
+    foreach ($skip in (Get-Items (Get-Prop (Get-Prop (Get-Prop $inventoryData 'Sections') 'StartupEntriesNotFlagged') 'Items'))) {
+        $why = if ((Get-Prop $skip 'Verdict') -eq 'Missing') { 'Program no longer exists; entry does nothing' } else { 'Signed by ' + [string](Get-Prop $skip 'Signer') }
+        $signedRows += "<tr><td>$(Fmt (Get-Prop $skip 'Kind'))</td><td>$(Fmt (Get-Prop $skip 'Target'))</td><td>$(Fmt (Get-Prop $skip 'Program'))</td><td>$(Fmt $why)</td></tr>`n"
+    }
+    $signedHtml = if ($signedRows) { "<h3>Startup entries left alone</h3><p class=`"muted`">Programs with a valid digital signature (OneDrive, Teams, Zoom and similar) and entries whose program no longer exists. Listed for the record; not offered for removal.</p><div class=`"table-scroll`"><table class=`"data-table`"><thead><tr><th>Kind</th><th>Target</th><th>Program</th><th>Why</th></tr></thead><tbody>$signedRows</tbody></table></div>" } else { '' }
     $outcomeRows = ''
     foreach ($action in (Get-Items (Get-Prop $removalData 'Actions'))) {
         $outcomeRows += "<tr><td>$(Fmt (Get-Prop $action 'Kind'))</td><td>$(Fmt (Get-Prop $action 'Target'))</td><td>$(Fmt (Get-Prop $action 'Status'))</td><td>$(Fmt (Get-Prop $action 'BackupPath'))</td><td>$(Fmt (Get-Prop $action 'Error'))</td></tr>`n"
@@ -379,6 +390,7 @@ if ($true) {
   <h3>Collection errors and coverage</h3><ul>$errorItems</ul>
   <h3>Section coverage</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>Section</th><th>Status</th><th>Items</th><th>Coverage note</th></tr></thead><tbody>$sectionRows</tbody></table></div>
   <h3>Findings</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>Kind</th><th>Target</th><th>Command / action</th><th>Reason</th><th>Review only</th></tr></thead><tbody>$pRows</tbody></table></div>
+  $signedHtml
   <h3>Removal action outcomes</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>Kind</th><th>Target</th><th>Result</th><th>Backup</th><th>Error</th></tr></thead><tbody>$outcomeRows</tbody></table></div>
 </section>
 "@
@@ -1179,7 +1191,15 @@ if ($null -ne $disguisedData) {
     if ($disguisedFindings.Count -eq 0) {
         $dParts = "<p class='ok-line'>None found. No service pretends to be part of Windows, and no ManageEngine Endpoint Central agent is installed.</p>"
     } else {
-        $dParts = "<p class='warn-line'>These are remote-management programs: whoever runs their server can see and control this PC, run commands and install software. They are not removed automatically, because the customer's own IT may use the same product.</p>"
+        $dParts = "<p class='warn-line'>These are remote-management programs: whoever runs their server can see and control this PC, run commands and install software.</p>"
+        if ($agentNotRemoved.Count -gt 0) {
+            $dWhy = @($agentNotRemoved + $agentFailedSteps | ForEach-Object { [string](Get-Prop $_ 'Action') + ': ' + [string](Get-Prop $_ 'Details') } | Where-Object { $_ } | Select-Object -Unique)
+            $dParts += "<p class='warn-line'><strong>Removing the ManageEngine agent did not finish.</strong> Restart the PC and run the removal again. What failed:</p><ul>" + (($dWhy | ForEach-Object { '<li>' + (Fmt $_) + '</li>' }) -join '') + '</ul>'
+        } elseif ($agentRemoved.Count -gt 0) {
+            $dParts += "<p class='ok-line'><strong>The ManageEngine agent was removed by this run:</strong> its uninstaller ran, its services and driver were deleted, its folder is in quarantine and its registry key was backed up into quarantine, then removed. See ""Removed and quarantined items"" for each step.</p>"
+        } else {
+            $dParts += "<p class='muted'>A ManageEngine agent marked FOUND is offered for removal at the review step (tick box in the window, or its number in the list). Agents marked CHECK, and other services, are not removed automatically, because the customer's own IT may use the same product.</p>"
+        }
         foreach ($f in $disguisedFindings) {
             $lvl = [string](Get-Prop $f 'Level')
             $badge = if ($lvl -eq 'High') { "<span class='badge badge-high'>FOUND</span>" } else { "<span class='badge badge-medium'>CHECK</span>" }
@@ -1674,7 +1694,8 @@ $qsVerdictClass = 'qs-ok'; $qsVerdict = 'No ScreenConnect found on this PC.'
 if ($qsDiffVerdict -eq 'RESURRECTION') {
     $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect came back after it was removed.'
 } elseif ($disguisedHigh.Count -gt 0) {
-    $qsVerdictClass = 'qs-danger'; $qsVerdict = 'A hidden remote-control program is on this PC. Do not trust this PC.'
+    $qsVerdictClass = 'qs-danger'
+    $qsVerdict = if ($agentRemoved.Count -gt 0 -and $agentNotRemoved.Count -eq 0 -and $disguisedHigh.Count -eq @($disguisedHigh | Where-Object { [string](Get-Prop $_ 'Kind') -eq 'ManageEngineAgent' }).Count) { 'A hidden remote-control program was on this PC. It was removed, but do not trust this PC.' } else { 'A hidden remote-control program is on this PC. Do not trust this PC.' }
 } elseif ($qsActive.Count -gt 0 -and -not $qsRemovalRan) {
     $qsVerdictClass = 'qs-danger'; $qsVerdict = 'ScreenConnect is installed on this PC (' + $qsActive.Count + ' copy/copies, not removed in this run).'
 } elseif ($qsRemovalRan -and ($qsProblems.Count -gt 0 -or $qsUnverified.Count -gt 0)) {
@@ -1767,7 +1788,9 @@ foreach ($df in $disguisedFindings) {
     $dTo = if ($null -ne $dsrv) { [string](Get-Prop $dsrv 'ServerName') } else { '' }
     $dName = [string](Get-Prop $df 'ServiceName'); if (-not $dName) { $dName = [string](Get-Prop $df 'Path') }
     if ([string](Get-Prop $df 'Level') -eq 'High') {
-        $qsTodoFirst += ('<li><strong>A hidden remote-control program</strong> (' + (Fmt $dName) + $(if ($dTo) { ', reports to ' + (Fmt $dTo) } else { '' }) + ') gave someone full control of this PC. Do not trust this PC: back up the documents, wipe and reinstall Windows, and reset passwords from a clean device. See "Hidden or disguised remote-management agents" below.</li>')
+        $dIsMe = [string](Get-Prop $df 'Kind') -eq 'ManageEngineAgent'
+        $dState = if ($dIsMe -and $agentNotRemoved.Count -gt 0) { ' Removing it did not finish: restart the PC and run the removal again.' } elseif ($dIsMe -and $agentRemoved.Count -gt 0) { ' It was removed in this run, but whoever controlled it could have done anything in the meantime.' } elseif ($dIsMe) { ' It was not removed: run the removal and tick it.' } else { '' }
+        $qsTodoFirst += ('<li><strong>A hidden remote-control program</strong> (' + (Fmt $dName) + $(if ($dTo) { ', reports to ' + (Fmt $dTo) } else { '' }) + ') gave someone full control of this PC.' + $dState + ' Do not trust this PC: back up the documents, wipe and reinstall Windows, and reset passwords from a clean device. See "Hidden or disguised remote-management agents" below.</li>')
     } else {
         $qsTodo += ('<li>Ask the customer whether their own IT manages this PC with ' + (Fmt $dName) + $(if ($dTo) { ' (server ' + (Fmt $dTo) + ')' } else { '' }) + '. If nobody does, treat it as an attacker''s.</li>')
     }

@@ -317,6 +317,13 @@ So near the end of the Offline run the tool offers to open, side by side:
 It also prints a list of everything it flagged: what it is, the command it runs, why it was flagged,
 where to find it, and whether it is review-only. Opening the windows changes nothing.
 
+Ordinary per-user apps are not flagged: a startup entry whose program sits in `AppData` or `ProgramData`
+and has a valid digital signature (OneDrive, Teams, Zoom, Slack, PowerToys and the like; a Microsoft Store
+app is checked through its package) is listed under "Startup entries left alone" instead, and so is an entry
+whose program no longer exists. Scripts, script hosts and interpreters, unsigned or tampered programs,
+programs signed by a remote-access vendor, anything in `Temp`, `Users\Public`, `Downloads` or `Desktop`, and
+paths written with `%VARIABLES%` are still flagged.
+
 Look for anything installed or created around the time of the incident, anything that
 runs from a user's `AppData` or `Temp` folder, another remote-access tool (AnyDesk, TeamViewer,
 RustDesk...), or a name you do not recognise. Compare with the flagged list. Startup items the tool can
@@ -384,7 +391,13 @@ is not removed automatically: remove it by hand.
   quarantine with the installer files, and so are leftover ScreenConnect ClickOnce client folders.
 - **Hidden remote-management agents** are checked on every run: a ManageEngine Endpoint Central agent
   under any service name (with the server it reports to), and any service that pretends to be part of
-  Windows. They are reported, never removed: a High finding means the PC should be wiped and reinstalled.
+  Windows. A ManageEngine agent marked **FOUND** is offered for removal in the same list as the leftover
+  folders (tick box in the window, `y skip N` to keep it): the removal checks it again, runs the agent's own
+  uninstaller (`msiexec /x`, silent, 10 minutes at most), stops and deletes every service and driver whose
+  program is in the agent folder, removes tasks and Run entries pointing into it, moves the folder to
+  quarantine and backs up the agent's registry key into quarantine before removing it. An agent marked
+  **CHECK** (it may be the customer's own IT) and other disguised services are reported only. Either way a
+  FOUND agent means someone had full control of the PC: wipe and reinstall it when you can.
 
 ### Console launchers
 

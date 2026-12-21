@@ -207,6 +207,9 @@ if ($sc) {
 # folders with nothing installed behind them). Numbered after the installer files in
 # the same list, so "y skip N" and the window's tick boxes cover both.
 $leftoverItems = Get-JsonItems (Get-Prop $findings 'LeftoverItems')
+# Hidden remote-management agents the detector marked FOUND and can remove (ManageEngine).
+# Numbered after the leftover folders in the same list.
+$agentRemovals = Get-JsonItems (Get-Prop (Get-Prop $findings 'DisguisedAgents') 'Removals')
 
 if ($renamedInstances.Count -gt 0) {
     Write-Line ""
@@ -224,12 +227,15 @@ if ($reviewFindings.Count -gt 0) {
     Write-Line ("NOTE: " + $reviewFindings.Count + " review-only ScreenConnect finding(s) recorded in findings.json (not auto-removed; see report).") 'Yellow'
 }
 # Hidden or disguised remote-management agents: reported, never removed here.
-foreach ($da in @(Get-JsonItems (Get-Prop (Get-Prop $findings 'DisguisedAgents') 'Findings'))) {
+# Get-JsonItems returns its list as ONE item (return , @()): assign it, never wrap it in @().
+$disguisedItems = Get-JsonItems (Get-Prop (Get-Prop $findings 'DisguisedAgents') 'Findings')
+foreach ($da in $disguisedItems) {
     $daSrv = Get-Prop $da 'Server'
     $daTo = if ($daSrv) { [string](Get-Prop $daSrv 'ServerName') } else { '' }
     $daName = [string](Get-Prop $da 'ServiceName')
     if ([string](Get-Prop $da 'Level') -eq 'High') {
-        Write-Line ("WARNING: hidden remote-control agent" + $(if ($daName) { " (service '" + $daName + "')" } else { '' }) + $(if ($daTo) { ", reports to " + $daTo } else { '' }) + ". Not removed by this tool: do not trust this PC; wipe and reinstall Windows (see the report).") 'Red'
+        $daOffered = ([string](Get-Prop $da 'Kind') -eq 'ManageEngineAgent') -and $agentRemovals.Count -gt 0
+        Write-Line ("WARNING: hidden remote-control agent" + $(if ($daName) { " (service '" + $daName + "')" } else { '' }) + $(if ($daTo) { ", reports to " + $daTo } else { '' }) + $(if ($daOffered) { ". Offered for removal below. Even after removal, do not trust this PC: wipe and reinstall Windows when you can (see the report)." } else { ". Not removed by this tool: do not trust this PC; wipe and reinstall Windows (see the report)." })) 'Red'
     } else {
         Write-Line ("NOTE: remote-management agent" + $(if ($daName) { " (service '" + $daName + "')" } else { '' }) + $(if ($daTo) { ", server " + $daTo } else { '' }) + ". Confirm the customer's IT manages it (see the report).") 'Yellow'
     }
@@ -245,7 +251,7 @@ function Exit-Review {
     exit $Code
 }
 
-if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0) {
+if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0 -and $agentRemovals.Count -eq 0) {
     if ($renamedInstances.Count -gt 0) {
         Exit-Review -Code 1
     } elseif ($reviewFindings.Count -gt 0) {
@@ -325,6 +331,19 @@ if ($leftoverItems.Count -gt 0) {
     }
 }
 
+if ($agentRemovals.Count -gt 0) {
+    Write-Line ""
+    Write-Line ("Found " + $agentRemovals.Count + " hidden remote-control agent(s) that can be removed (uninstall, delete its services, folder to quarantine).") 'White'
+    $agentNumber = $installerFiles.Count + $leftoverItems.Count
+    foreach ($agentItem in $agentRemovals) {
+        $agentNumber++
+        Write-Line ("    [" + $agentNumber + "] " + (Get-Prop $agentItem 'Product') + ": " + (Get-Prop $agentItem 'InstallDir')) 'Gray'
+        $as = Get-JsonItems (Get-Prop $agentItem 'ServiceNames')
+        $asv = Get-Prop $agentItem 'Server'
+        if ($as.Count -gt 0 -or $asv) { Write-Line ("        " + $(if ($as.Count) { "service " + ($as -join ', ') } else { '' }) + $(if ($asv) { $(if ($as.Count) { ', ' } else { '' }) + "reports to " + $asv } else { '' })) 'Gray' }
+    }
+}
+
 # --- Offline launcher: is any of them supposed to be there? -----------------------
 # Only reached when instances were found. y/yes = select mode; anything else (Enter,
 # n, end of input) = remove all, exactly as without -AskKeep.
@@ -395,10 +414,11 @@ if ($selectMode) {
 # confirmation). Filled in after the confirmation; recorded in kept-instances.json and plan.json.
 $leftInstallerFiles = @()
 $leftLeftoverItems = @()
+$leftAgentRemovals = @()
 
 function Save-KeptInstances {
     param([string]$Dir)
-    if ($keptInstances.Count -eq 0 -and $leftInstallerFiles.Count -eq 0 -and $leftLeftoverItems.Count -eq 0) { return }
+    if ($keptInstances.Count -eq 0 -and $leftInstallerFiles.Count -eq 0 -and $leftLeftoverItems.Count -eq 0 -and $leftAgentRemovals.Count -eq 0) { return }
     if (-not (Test-Path -LiteralPath $Dir)) { $null = New-Item -ItemType Directory -Path $Dir -Force }
     $keptDoc = [ordered]@{
         SchemaVersion = 1
@@ -408,6 +428,7 @@ function Save-KeptInstances {
         Kept          = $keptInstances
         LeftInstallerFiles = @($leftInstallerFiles)
         LeftLeftoverItems  = @($leftLeftoverItems)
+        LeftAgentRemovals  = @($leftAgentRemovals)
     }
     $keptDoc | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $Dir 'kept-instances.json') -Encoding UTF8 -NoNewline
 }
@@ -446,7 +467,7 @@ if (-not $WorkDir) {
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd_HHmmss')
     $WorkDir = Join-Path 'C:\RIT-SCC' ($env:COMPUTERNAME + '-' + $stamp)
 }
-if ($selectMode -and $removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0) {
+if ($selectMode -and $removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0 -and $agentRemovals.Count -eq 0) {
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Every detected instance was kept - nothing to remove. Recorded in kept-instances.json." 'Green'
@@ -462,18 +483,22 @@ if ($selectMode) {
     Write-Line ($removeInstances.Count.ToString() + " ScreenConnect instance(s) will be removed on 'y' (" + $keptInstances.Count + " kept).") 'Yellow'
     if ($installerFiles.Count -gt 0) { Write-Line ($installerFiles.Count.ToString() + " ScreenConnect installer file(s) will be quarantined on 'y'.") 'Yellow' }
     if ($leftoverItems.Count -gt 0) { Write-Line ($leftoverItems.Count.ToString() + " leftover remote-tool folder(s) will be quarantined on 'y'.") 'Yellow' }
+    if ($agentRemovals.Count -gt 0) { Write-Line ($agentRemovals.Count.ToString() + " hidden remote-control agent(s) will be removed on 'y'.") 'Yellow' }
     Write-Line "Files are quarantined, never deleted. Type y to remove the instances that are NOT kept."
 } else {
     Write-Line ($instances.Count.ToString() + " ScreenConnect instance(s) will be removed on 'y'.") 'Yellow'
     if ($installerFiles.Count -gt 0) { Write-Line ($installerFiles.Count.ToString() + " ScreenConnect installer file(s) will be quarantined on 'y'.") 'Yellow' }
     if ($leftoverItems.Count -gt 0) { Write-Line ($leftoverItems.Count.ToString() + " leftover remote-tool folder(s) will be quarantined on 'y'.") 'Yellow' }
+    if ($agentRemovals.Count -gt 0) { Write-Line ($agentRemovals.Count.ToString() + " hidden remote-control agent(s) will be removed on 'y'.") 'Yellow' }
     Write-Line "Files are quarantined, never deleted. Type y to remove all detected instances."
 }
-$fileChoiceCount = $installerFiles.Count + $leftoverItems.Count
+$fileChoiceCount = $installerFiles.Count + $leftoverItems.Count + $agentRemovals.Count
 if ($installerFiles.Count -gt 0) {
     Write-Line "To leave installer files where they are, type y skip and their numbers from the list, for example: y skip 2,3" 'Gray'
 } elseif ($leftoverItems.Count -gt 0) {
     Write-Line "To leave leftover folders where they are, type y skip and their numbers from the list, for example: y skip 2,3" 'Gray'
+} elseif ($agentRemovals.Count -gt 0) {
+    Write-Line ("To leave the agent installed, type y skip and its number from the list, for example: y skip " + $fileChoiceCount) 'Gray'
 }
 # Emit the prompt text explicitly: with redirected stdin (CI, piped runs),
 # Read-Host does not echo the prompt on Windows PowerShell 5.1. It is printed again
@@ -487,6 +512,7 @@ do {
     if ($response -ceq 'n keep' -and $removeInstances.Count -eq 0 -and $fileChoiceCount -gt 0) {
         $leftInstallerFiles = @($installerFiles)
         $leftLeftoverItems = @($leftoverItems)
+        $leftAgentRemovals = @($agentRemovals)
         Save-KeptInstances -Dir $WorkDir
         Write-Line 'Quarantine skipped. Recorded in kept-instances.json.' 'Green'
         Exit-Review -Code 0
@@ -509,7 +535,10 @@ if ($skipInstallerIdx.Count -gt 0) {
     $leftInstallerFiles = @(for ($i = 0; $i -lt $installerFiles.Count; $i++) { if ($skipInstallerIdx -contains ($i + 1)) { $installerFiles[$i] } })
     $installerFiles = @(for ($i = 0; $i -lt $installerFiles.Count; $i++) { if ($skipInstallerIdx -notcontains ($i + 1)) { $installerFiles[$i] } })
     $leftLeftoverItems = @(for ($i = 0; $i -lt $leftoverItems.Count; $i++) { if ($skipInstallerIdx -contains ($installerTotal + $i + 1)) { $leftoverItems[$i] } })
+    $leftoverTotal = $leftoverItems.Count
     $leftoverItems = @(for ($i = 0; $i -lt $leftoverItems.Count; $i++) { if ($skipInstallerIdx -notcontains ($installerTotal + $i + 1)) { $leftoverItems[$i] } })
+    $leftAgentRemovals = @(for ($i = 0; $i -lt $agentRemovals.Count; $i++) { if ($skipInstallerIdx -contains ($installerTotal + $leftoverTotal + $i + 1)) { $agentRemovals[$i] } })
+    $agentRemovals = @(for ($i = 0; $i -lt $agentRemovals.Count; $i++) { if ($skipInstallerIdx -notcontains ($installerTotal + $leftoverTotal + $i + 1)) { $agentRemovals[$i] } })
     Write-Line ""
     if ($leftInstallerFiles.Count -gt 0 -or $installerTotal -gt 0) {
         Write-Line ("Installer files LEFT IN PLACE (not touched): " + $leftInstallerFiles.Count) 'Green'
@@ -527,9 +556,17 @@ if ($skipInstallerIdx.Count -gt 0) {
         Write-Line ("Leftover folders to quarantine:               " + $leftoverItems.Count) 'Yellow'
         foreach ($f in $leftoverItems) { Write-Line ("    - " + (Get-Prop $f 'Path')) 'Yellow' }
     }
+    if ($leftAgentRemovals.Count -gt 0) {
+        Write-Line ("Hidden agents LEFT INSTALLED (not touched):   " + $leftAgentRemovals.Count) 'Green'
+        foreach ($f in $leftAgentRemovals) { Write-Line ("    = " + (Get-Prop $f 'InstallDir')) 'Green' }
+    }
+    if ($agentRemovals.Count -gt 0) {
+        Write-Line ("Hidden agents to remove:                      " + $agentRemovals.Count) 'Yellow'
+        foreach ($f in $agentRemovals) { Write-Line ("    - " + (Get-Prop $f 'InstallDir')) 'Yellow' }
+    }
 }
 
-if ($removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0) {
+if ($removeInstances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0 -and $agentRemovals.Count -eq 0) {
     Save-KeptInstances -Dir $WorkDir
     Write-Line ""
     Write-Line "Nothing left to remove: every instance was kept and every installer file was left in place. Recorded in kept-instances.json." 'Green'
@@ -550,8 +587,8 @@ if (-not (Test-Path -LiteralPath $WorkDir)) {
 }
 
 $decision = 'ALL_REMOVE'
-if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0) { $decision = 'KEEP_ALL' }
-elseif ($keptInstances.Count -gt 0 -or $leftInstallerFiles.Count -gt 0 -or $leftLeftoverItems.Count -gt 0) { $decision = 'PARTIAL_REMOVE' }
+if ($instances.Count -eq 0 -and $installerFiles.Count -eq 0 -and $leftoverItems.Count -eq 0 -and $agentRemovals.Count -eq 0) { $decision = 'KEEP_ALL' }
+elseif ($keptInstances.Count -gt 0 -or $leftInstallerFiles.Count -gt 0 -or $leftLeftoverItems.Count -gt 0 -or $leftAgentRemovals.Count -gt 0) { $decision = 'PARTIAL_REMOVE' }
 
 $planPath = Join-Path $WorkDir 'plan.json'
 $sourceFindingsHash = (Get-FileHash -LiteralPath $FindingsJson -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -568,10 +605,12 @@ $plan = [ordered]@{
     ScreenConnectInstances  = $removeInstances
     ScreenConnectInstallerFiles = @($installerFiles)
     LeftoverItems           = @($leftoverItems)
+    AgentRemovals           = @($agentRemovals)
 }
 if ($selectMode) { $plan['KeptScreenConnectInstances'] = $keptInstances }
 if ($leftInstallerFiles.Count -gt 0) { $plan['LeftInstallerFiles'] = @($leftInstallerFiles) }
 if ($leftLeftoverItems.Count -gt 0) { $plan['LeftLeftoverItems'] = @($leftLeftoverItems) }
+if ($leftAgentRemovals.Count -gt 0) { $plan['LeftAgentRemovals'] = @($leftAgentRemovals) }
 Save-KeptInstances -Dir $WorkDir
 $plan | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $planPath -Encoding UTF8 -NoNewline
 Write-Line ""

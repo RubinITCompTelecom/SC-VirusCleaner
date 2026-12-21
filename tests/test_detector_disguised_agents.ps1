@@ -8,12 +8,13 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($detector, [ref
 if ($errors) { throw $errors[0] }
 foreach ($name in @('Get-LaunchExePath', 'Get-EditDistance', 'Get-LookalikeHostReason', 'Test-MicrosoftInstallLocation',
                     'Get-MicrosoftLookalikeParts', 'Test-MicrosoftSigned', 'ConvertFrom-UnixSecondsUtc',
-                    'Get-ManageEngineAgentRecord', 'Find-DisguisedAgentEvidence')) {
+                    'Get-ManageEngineAgentRecord', 'Get-ManageEngineAgentRoot', 'Get-UninstallEntryRows', 'Get-ManageEngineProductCodes',
+                    'Find-DisguisedAgentEvidence')) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $fn) { throw "Missing function $name" }
     . ([scriptblock]::Create($fn.Extent.Text))
 }
-foreach ($var in @('LookalikeBrands', 'RmmSignerPattern', 'MicrosoftLookalikePattern')) {
+foreach ($var in @('LookalikeBrands', 'RmmSignerPattern', 'MicrosoftLookalikePattern', 'ManageEngineKnownProductCodes')) {
     $as = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq ('$script:' + $var) }, $true)
     if (-not $as) { throw "Missing `$script:$var" }
     . ([scriptblock]::Create($as.Extent.Text))

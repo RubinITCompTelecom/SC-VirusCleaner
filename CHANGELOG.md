@@ -2,6 +2,29 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.4] - 2026-12-21 - Remove a hidden ManageEngine agent; persistence review stops flagging ordinary apps
+
+### Hidden ManageEngine agent: now removed, not only reported
+
+On the affected laptop the agent was a normal Windows Installer package, product code `{6AD2231F-FF48-4D59-AC26-405AFAE23DB7}` (ManageEngine's standard agent code), renamed "EdgeWebView", publisher faked as "Microsoft Corporation" and hidden from Apps (`SystemComponent = 1`). It ran the service `EdgeWebView` and the kernel driver `acp_driver` ("UEMS Process Notification Driver"), both from `C:\Program Files (x86)\EdgeWebView\UEMS_Agent`.
+
+- **Detector 1.7.57:** a ManageEngine agent marked FOUND gets a removal entry (`DisguisedAgents.Removals`): the agent folder, the services in it, the MSI product codes that belong to it (the known agent code or an exact match to a service name in the agent folder) and its `DCAgent` registry key. An agent marked CHECK is not offered.
+- **Review:** the agent is a numbered item after the leftover folders (`y` removes it, `y skip N` keeps it, `n keep` records it as left); the window shows it as a ticked box "REMOVE hidden remote-control agent". Plan fields `AgentRemovals` / `LeftAgentRemovals`.
+- **Remover:** checks again before anything changes (folder named `UEMS_Agent` / `DesktopCentral_Agent`, not in Windows or a user profile, no link or junction on its path, `bin\dcagentservice.exe` present, each product code a Windows Installer entry that belongs to the agent, the registry key exactly the agent's own `DCAgent` key). Then: `msiexec /x {code} /qn /norestart` (10 minutes at most; an agent that blocks its own uninstall is removed by hand anyway), stop and `sc delete` every service and driver whose program is in the folder (read from the registry, so drivers are included), stop programs running from it, remove tasks and Run entries pointing into it, move the folder to quarantine (an emptied parent folder such as the fake `EdgeWebView` goes too), export the registry key into quarantine and remove it only when the export is readable. A service or driver marked for deletion until the restart counts as removed. Anything left is named; a folder held by the driver says "Restart the PC and run the removal again".
+- **Report:** says whether the agent was removed, what failed, or how to remove it; the verdict changes to "was on this PC. It was removed, but do not trust this PC" (still wipe and reinstall).
+- **Fixed:** the review step showed a FOUND hidden agent as a grey "NOTE" without its service name (a list was wrapped in `@()` twice).
+- Tests: `tests\test_agent_removal.ps1` (detector, remover with stand-ins for msiexec/sc/reg, review, window, report). The real removal on a PC with the agent has NOT been run; it needs an administrator shell and an infected PC or a test install of the agent.
+
+### Persistence review stops flagging ordinary apps
+
+The persistence review flagged every startup entry whose program sits in `AppData`, which is where OneDrive, Teams, Zoom, Slack and most per-user apps install, and offered them for removal. On the affected laptop its only three candidates were OneDrive (Run key and Startup task) and Zoom's update task; on a dev PC 13 entries were flagged, 7 of them ordinary apps.
+
+- A startup entry (scheduled task, Run key or Startup-folder file) is no longer a removal candidate when every program it runs is an existing `.exe` in `AppData` (not `Temp`) or `ProgramData` with a valid Authenticode signature from a publisher that is not a remote-access vendor. A Microsoft Store alias (`AppData\Local\Microsoft\WindowsApps\<package>\x.exe`) is followed to the program inside its package. An entry whose program no longer exists (left over from an uninstall) is not a candidate either: it does nothing.
+- Still flagged as before: script hosts and interpreters (PowerShell, wscript, mshta, rundll32, node, python...), arguments naming a script, DLL, URL or network path, unsigned or tampered programs, programs signed by ConnectWise, AnyDesk, TeamViewer, ManageEngine and other remote-access vendors, `Temp`, `Users\Public`, `Downloads` and `Desktop`, Winlogon/Environment entries, and any path written with `%VARIABLES%` (they would expand for the account running the scan, not for the profile the entry belongs to).
+- What was left alone is kept as evidence: new inventory section `StartupEntriesNotFlagged` (program, signer, reason), a "Startup entries left alone" list on the review screen and a table in the report.
+- An empty answer to "Enter comma-separated candidate indices" now means "keep everything", without an "Invalid selection" error.
+- Tests: `tests\test_persistence_signed_programs.ps1` (45 checks; each guard was broken on purpose once and the test failed), two more checks in `tests\test_persistence_removal.ps1`. On the dev PC the same collectors now flag 6 entries instead of 13; the 6 left are scripts and one unsigned program. Not yet run on a customer PC.
+
 ## [1.8.14-alpha.3] - 2026-12-20 - Hidden remote-management agents and leftover folders
 
 From a real case: a ManageEngine Endpoint Central MSP agent, installed on 2026-02-17 with a fake "PassFab Android Unlock" download, ran as a service named `EdgeWebView` from `Program Files (x86)\EdgeWebView\UEMS_Agent` and reported to `endpoint.microcoft.co`. The run reported the PC as nearly clean.

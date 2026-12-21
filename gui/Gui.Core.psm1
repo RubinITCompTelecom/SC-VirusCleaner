@@ -1005,7 +1005,7 @@ function Get-GuiFindingsView {
         Instances = @(); ManualReviewInstances = @(); InstallerFiles = @(); OtherTargets = @()
         ParseIssueCount = 0; HistoricalCount = 0; CampaignMatchCount = 0; SignatureMismatchCount = 0
         ReviewFindingsCount = 0; ActivityEventCount = 0
-        DisguisedHighCount = 0; DisguisedReviewCount = 0; DisguisedAgents = @(); LeftoverItems = @()
+        DisguisedHighCount = 0; DisguisedReviewCount = 0; DisguisedAgents = @(); LeftoverItems = @(); AgentRemovals = @()
     }
     $r = Read-GuiJson -Path $Path
     if (-not $r.Ok) { $view.Error = $r.Error; return $view }
@@ -1049,6 +1049,15 @@ function Get-GuiFindingsView {
                 Product = [string](Get-GuiProp $leftItems[$i] 'Product'); Reason = [string](Get-GuiProp $leftItems[$i] 'Reason') })
     }
     $view.LeftoverItems = @($lefts)
+    # Hidden agents the review can remove, numbered after the leftover folders (same list).
+    $agentItems = @(ConvertTo-GuiItems (Get-GuiProp (Get-GuiProp $f 'DisguisedAgents') 'Removals'))
+    $agents = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $agentItems.Count; $i++) {
+        $ad = [string](Get-GuiProp $agentItems[$i] 'InstallDir')
+        [void]$agents.Add([pscustomobject]@{ Number = ($fileItems.Count + $leftItems.Count + $i + 1); InstallDir = $(if ($ad) { $ad } else { '(no folder recorded)' })
+                Product = [string](Get-GuiProp $agentItems[$i] 'Product'); Server = [string](Get-GuiProp $agentItems[$i] 'Server') })
+    }
+    $view.AgentRemovals = @($agents)
 
     $items = New-Object System.Collections.ArrayList
     $manualItems = New-Object System.Collections.ArrayList

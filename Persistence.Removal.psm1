@@ -206,6 +206,8 @@ function Invoke-SccPersistenceReview {
             # With redirected stdin (the GUI) Windows PowerShell 5.1 does not print Read-Host's own prompt, so echo it; interactively Read-Host prints it itself.
             if ([Console]::IsInputRedirected) { Write-Host 'Enter comma-separated candidate indices' -NoNewline }
             $answer=Read-Host 'Enter comma-separated candidate indices'
+            # A blank answer means "remove none": a normal choice, not an error.
+            if ($null -ne $answer -and [string]::IsNullOrWhiteSpace([string]$answer)) { throw [System.OperationCanceledException]::new('Nothing selected; all entries kept.') }
             if ($null -eq $answer -or [string]$answer -notmatch '^\s*[1-9][0-9]*(?:\s*,\s*[1-9][0-9]*)*\s*$') { throw 'Invalid selection.' }
             $nums=New-Object System.Collections.ArrayList
             foreach ($piece in ([string]$answer -split ',')) {
@@ -218,7 +220,8 @@ function Invoke-SccPersistenceReview {
             if ([Console]::IsInputRedirected) { Write-Host 'Type REMOVE to confirm these exact targets' -NoNewline }
             $confirm=Read-Host 'Type REMOVE to confirm these exact targets'
             if ($confirm -cne 'REMOVE') { $selected=@(); $status='Declined' } else { $status='Completed' }
-        } catch { $selected=@(); $status='Declined'; [void]$errors.Add("Selection declined: $($_.Exception.Message)") }
+        } catch [System.OperationCanceledException] { $selected=@(); $status='Declined'; Write-Host 'Nothing selected; all entries kept.' }
+        catch { $selected=@(); $status='Declined'; [void]$errors.Add("Selection declined: $($_.Exception.Message)") }
     }
     foreach ($row in $selected) {
         $act=[ordered]@{Id=[string]$row.Id;Kind=[string]$row.Kind;Target=[string]$row.Target;Status='Failed';BackupPath=$null;Error=$null}
