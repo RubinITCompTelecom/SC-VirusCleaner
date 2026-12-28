@@ -620,9 +620,21 @@ function New-InstructionsWindow {
     $startup.add_Click({ param($s, $e) Set-InstructionsAtStartup ([bool]$s.IsChecked) })
     [void]$bar.Children.Add($close); [void]$bar.Children.Add($startup)
     $root = New-Object System.Windows.Controls.DockPanel
-    [void]$root.Children.Add($bar); [void]$root.Children.Add($viewer)
+    # Step 1 of the README comes before staging, so it is pinned above the steps and never scrolls away.
+    $first = New-Object System.Windows.Controls.Border
+    $first.Background = Get-Brush 'DangerSolid'; $first.Padding = New-Object System.Windows.Thickness(24, 12, 24, 14)
+    [System.Windows.Controls.DockPanel]::SetDock($first, 'Top')
+    $firstText = New-Object System.Windows.Controls.StackPanel
+    foreach ($line in @(@('FIRST: disconnect the other computer', 20, 'Bold'),
+            @('Make sure the computer that was taken over is off the internet before you do anything else: unplug its network cable and turn its Wi-Fi off. Do the staging below on a different, clean computer.', 14, 'Normal'))) {
+        $t = New-Object System.Windows.Controls.TextBlock
+        $t.Text = $line[0]; $t.FontSize = $line[1]; $t.FontWeight = $line[2]; $t.TextWrapping = 'Wrap'; $t.Foreground = Get-Brush 'DangerForeground'
+        [void]$firstText.Children.Add($t)
+    }
+    $first.Child = $firstText
+    [void]$root.Children.Add($first); [void]$root.Children.Add($bar); [void]$root.Children.Add($viewer)
     $w.Content = $root
-    $w.Tag = @{ Viewer = $viewer; Startup = $startup; Close = $close }
+    $w.Tag = @{ Viewer = $viewer; Startup = $startup; Close = $close; First = $first }
     return $w
 }
 
@@ -1738,6 +1750,7 @@ if ($SelfTest) {
     $helpBlocks = @($help.Tag.Viewer.Document.Blocks)
     $helpFirst = (New-Object System.Windows.Documents.TextRange $helpBlocks[0].ContentStart, $helpBlocks[0].ContentEnd).Text
     if ($helpFirst -notmatch '^2\. ') { [void]$fails.Add('the instructions do not start at the staging step: ' + $helpFirst) }
+    if ($help.Tag.First.Child.Children[0].Text -notmatch 'disconnect the other computer') { [void]$fails.Add('the instructions do not say to disconnect the other computer first') }
     $helpPictures = @($helpBlocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] }).Count
     if ($helpPictures -ne @(Get-GuiInstructions -Path (Join-Path $ToolRoot 'README.md') | Where-Object { $_.Kind -eq 'Image' }).Count -or $helpPictures -eq 0) { [void]$fails.Add('the instructions are missing pictures: ' + $helpPictures) }
     # Power warning: big, red, with the battery level; gone once the charger is in.
