@@ -114,7 +114,7 @@ if (-not $isAdmin -and -not $AllowNotElevated) {
 $xamlText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MainWindow.xaml'))
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$xamlText)))
 $ui = @{}
-$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnOpenRitRoot', 'BtnUpdate', 'StepperHost', 'StartPanel',
+$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnInstructions', 'BtnOpenRitRoot', 'BtnUpdate', 'StepperHost', 'StartPanel',
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
@@ -136,6 +136,7 @@ $script:Session = $null
 $script:Action = $null
 $script:Child = $null
 $script:InDialog = $false
+$script:InstructionsWindow = $null
 $script:Finished = $false
 $script:StepRows = @{}
 $script:LogPath = ''
@@ -518,6 +519,90 @@ function New-DialogWindow {
     $w.Tag = $tag
     $w.Content = $root
     return $w
+}
+
+function Add-InstructionText {
+    # README inline marks: **bold** and [text](address). A web address becomes a link; other links are plain text.
+    param($Inlines, [string]$Text)
+    foreach ($part in [regex]::Split($Text, '(\*\*.+?\*\*|\[[^\]]+\]\([^)]+\))')) {
+        if (-not $part) { continue }
+        if ($part -match '^\*\*(.+)\*\*$') {
+            $Inlines.Add((New-Object System.Windows.Documents.Bold (New-Object System.Windows.Documents.Run $Matches[1])))
+        } elseif ($part -match '^\[([^\]]+)\]\((https?://[^)]+)\)$') {
+            $link = New-Object System.Windows.Documents.Hyperlink (New-Object System.Windows.Documents.Run $Matches[1])
+            $link.NavigateUri = [uri]$Matches[2]; $link.Foreground = Get-Brush 'Primary'
+            $link.add_RequestNavigate({
+                    param($s, $e)
+                    try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $e.Uri.AbsoluteUri + '"') } catch { }
+                    $e.Handled = $true
+                })
+            $Inlines.Add($link)
+        } else {
+            $Inlines.Add((New-Object System.Windows.Documents.Run ($part -replace '^\[([^\]]+)\]\([^)]+\)$', '$1')))
+        }
+    }
+}
+
+function New-InstructionsWindow {
+    # Builds (does not show) the README steps as a reading window: text and pictures from this folder.
+    $doc = New-Object System.Windows.Documents.FlowDocument
+    $doc.FontFamily = $win.FontFamily; $doc.FontSize = 14
+    $doc.Foreground = Get-Brush 'Foreground'
+    $doc.PagePadding = New-Object System.Windows.Thickness(24, 12, 24, 24)
+    $doc.TextAlignment = 'Left'
+    $blocks = @(Get-GuiInstructions -Path (Join-Path $ToolRoot 'README.md'))
+    if ($blocks.Count -eq 0) {
+        $blocks = @([pscustomobject]@{ Kind = 'Paragraph'; Text = 'README.md is missing from this copy of the tool, so the instructions cannot be shown. Download the newest release again.' })
+    }
+    foreach ($b in $blocks) {
+        if ($b.Kind -eq 'Image') {
+            try {
+                $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+                $bmp.BeginInit()
+                $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+                $bmp.UriSource = [uri](Join-Path $ToolRoot ($b.Text -replace '/', '\'))
+                $bmp.EndInit()
+                $img = New-Object System.Windows.Controls.Image
+                $img.Source = $bmp; $img.Stretch = 'Uniform'; $img.StretchDirection = 'DownOnly'
+                $img.MaxWidth = $bmp.PixelWidth; $img.HorizontalAlignment = 'Left'
+                [System.Windows.Automation.AutomationProperties]::SetName($img, $b.Alt)
+                $doc.Blocks.Add((New-Object System.Windows.Documents.BlockUIContainer $img))
+                continue
+            } catch { $b = [pscustomobject]@{ Kind = 'Paragraph'; Text = ('(Picture: ' + $b.Alt + ')') } }
+        }
+        $p = New-Object System.Windows.Documents.Paragraph
+        if ($b.Kind -eq 'Heading') {
+            $p.FontSize = 19; $p.FontWeight = 'SemiBold'
+            $p.Margin = New-Object System.Windows.Thickness(0, 18, 0, 8)
+        } elseif ($b.Kind -eq 'Item') {
+            $p.Margin = New-Object System.Windows.Thickness(24, 0, 0, 6)
+            $p.TextIndent = -18
+            $p.Inlines.Add((New-Object System.Windows.Documents.Run ($b.Marker + ' ')))
+        } else { $p.Margin = New-Object System.Windows.Thickness(0, 0, 0, 10) }
+        Add-InstructionText $p.Inlines $b.Text
+        $doc.Blocks.Add($p)
+    }
+    $viewer = New-Object System.Windows.Controls.FlowDocumentScrollViewer
+    $viewer.Document = $doc; $viewer.VerticalScrollBarVisibility = 'Auto'
+    $w = New-Object System.Windows.Window
+    $w.Title = 'SC-VirusCleaner - Instructions'
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    $w.Width = [Math]::Min(760, $wa.Width - 16); $w.Height = [Math]::Min(780, $wa.Height - 16)
+    $w.WindowStartupLocation = 'CenterScreen'
+    foreach ($k in @($win.Resources.Keys)) { $w.Resources[$k] = $win.Resources[$k] }
+    $w.Background = Get-Brush 'Surface'
+    $w.Content = $viewer
+    return $w
+}
+
+function Show-Instructions {
+    # Not modal: the steps stay open beside the run. One window; a second click brings it forward.
+    if ($script:InstructionsWindow) { $script:InstructionsWindow.WindowState = 'Normal'; [void]$script:InstructionsWindow.Activate(); return }
+    $w = New-InstructionsWindow
+    if ($win.IsLoaded) { $w.Owner = $win }
+    $w.add_Closed({ $script:InstructionsWindow = $null })
+    $script:InstructionsWindow = $w
+    $w.Show()
 }
 
 function Show-Dialog {
@@ -1617,6 +1702,13 @@ if ($SelfTest) {
     $tall = New-DialogWindow -Title 'Tall' -Message 'x' -Detail (@(1..60) -join "`r`n") -Buttons @(@{ Text = 'Go'; Value = 'go' }) -Checks $tallChecks
     if ($tall.Content.Children[0] -isnot [System.Windows.Controls.ScrollViewer] -or $tall.Content.Children[0].MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height - 100 -or $tall.MaxHeight -gt [System.Windows.SystemParameters]::WorkArea.Height) { [void]$fails.Add('a tall dialog can grow past the screen, so its buttons could be out of sight') }
     if ($tall.Content.Children[$tall.Content.Children.Count - 1] -isnot [System.Windows.Controls.WrapPanel]) { [void]$fails.Add('the dialog buttons are not below the scrolling part') }
+    # The Instructions window starts at the staging step and every picture it names is in this folder.
+    $help = New-InstructionsWindow
+    $helpBlocks = @($help.Content.Document.Blocks)
+    $helpFirst = (New-Object System.Windows.Documents.TextRange $helpBlocks[0].ContentStart, $helpBlocks[0].ContentEnd).Text
+    if ($helpFirst -notmatch '^2\. ') { [void]$fails.Add('the instructions do not start at the staging step: ' + $helpFirst) }
+    $helpPictures = @($helpBlocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] }).Count
+    if ($helpPictures -ne @(Get-GuiInstructions -Path (Join-Path $ToolRoot 'README.md') | Where-Object { $_.Kind -eq 'Image' }).Count -or $helpPictures -eq 0) { [void]$fails.Add('the instructions are missing pictures: ' + $helpPictures) }
     # Power warning: big, red, with the battery level; gone once the charger is in.
     Set-PowerWarning -OnBattery $true -Percent 43
     if ($ui.PowerWarning.Visibility -ne 'Visible' -or $ui.PowerWarningDetail.Text -notmatch 'battery 43%') { [void]$fails.Add('the not-on-power warning is not shown when the PC runs on its battery') }
@@ -1706,6 +1798,7 @@ $ui.BtnRestart.add_Click({
         if ($ans -eq 'Yes') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d /c "shutdown /r /t 0 /f"' }
     })
 $ui.BtnUpdate.add_Click({ Invoke-ToolUpdate })
+$ui.BtnInstructions.add_Click({ Show-Instructions })
 $ui.BtnOpenRitRoot.add_Click({ if (Test-Path -LiteralPath $RitRoot -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $RitRoot + '"') } })
 $ui.BtnOpenRun.add_Click({ if ($script:Session -and $script:Session.RunRoot) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:Session.RunRoot + '"') } })
 $ui.BtnOpenReport.add_Click({ if ($script:Session) { $path = Expand-GuiTokens -Session $script:Session -Text '{ShareReport}'; if (Test-Path -LiteralPath $path -PathType Leaf) { Start-Process -FilePath $path } } })

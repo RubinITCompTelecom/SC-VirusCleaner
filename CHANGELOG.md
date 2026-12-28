@@ -2,6 +2,10 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.5] - 2026-12-28 - Step-by-step instructions inside the window
+
+- The window has a **Step-by-step instructions** link under the title. It shows the README steps, from staging (step 2) to "How to undo it", with their pictures, in a window inside the app. It needs no internet or browser and stays open while a run is going.
+
 ## [1.8.14-alpha.4] - 2026-12-21 - Remove a hidden ManageEngine agent; persistence review stops flagging ordinary apps
 
 ### Hidden ManageEngine agent: now removed, not only reported

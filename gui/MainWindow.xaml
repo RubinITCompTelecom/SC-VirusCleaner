@@ -373,6 +373,11 @@
           <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Text="SC-VirusCleaner"/>
           <TextBlock x:Name="InfoText" Style="{StaticResource Text.Muted}" Margin="0,3,0,0" Text=""/>
           <TextBlock x:Name="RunText" Style="{StaticResource Text.Muted}" Margin="0,2,0,0" Text="Run folder: none yet" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+          <Button x:Name="BtnInstructions" Style="{StaticResource Button.Ghost}" Foreground="{DynamicResource Brush.Primary}"
+                  HorizontalAlignment="Left" Margin="0,2,0,0" Padding="0" MinHeight="0" MinWidth="0" Cursor="Hand"
+                  ToolTip="The step-by-step instructions, starting from staging. Opens in this app; no internet needed." ToolTipService.ShowDuration="20000">
+            <TextBlock TextDecorations="Underline" Text="Step-by-step instructions"/>
+          </Button>
         </StackPanel>
         <!-- Companion tool: Remote Access Tool Blocker keeps the remote-access tools this cleanup removes
              from running again. The button opens its page in the technician's normal browser. -->

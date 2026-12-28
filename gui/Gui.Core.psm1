@@ -1208,6 +1208,37 @@ function Get-GuiWindowModes {
     return $out
 }
 
+function Get-GuiInstructions {
+    # The technician steps from README.md, for the window's Instructions view: from the staging step
+    # ("### 2. ...") up to the technician section. Returns blocks (Kind, Text, Marker, Alt); Kind is
+    # Heading, Paragraph, Item or Image. No file, or no staging heading in it: nothing.
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    $on = $false
+    $open = $null
+    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) {
+        if (-not $on) {
+            if ($line -notmatch '^###\s+2\.') { continue }
+            $on = $true
+        }
+        if ($line -match '^##\s+For technicians') { break }
+        $next = $null
+        if ($line -match '^#{2,3}\s+(.+)$') { $next = @{ Kind = 'Heading'; Text = $Matches[1].Trim() } }
+        elseif ($line -match '^!\[([^\]]*)\]\(([^)]+)\)\s*$') { $next = @{ Kind = 'Image'; Alt = $Matches[1]; Text = $Matches[2] } }
+        elseif ($line -match '^\s*(\d+\.|-|\*)\s+(.+)$') {
+            $mark = $Matches[1]
+            if ($mark -eq '-' -or $mark -eq '*') { $mark = [string][char]0x2022 }
+            $next = @{ Kind = 'Item'; Marker = $mark; Text = $Matches[2].Trim() }
+        } elseif ($line.Trim() -and $open -and ($open.Kind -eq 'Paragraph' -or $open.Kind -eq 'Item')) {
+            $open.Text += ' ' + $line.Trim()
+            continue
+        } elseif ($line.Trim()) { $next = @{ Kind = 'Paragraph'; Text = $line.Trim() } }
+        if ($open) { [pscustomobject]$open }
+        $open = $next
+    }
+    if ($open) { [pscustomobject]$open }
+}
+
 Export-ModuleMember -Function `
     ConvertTo-GuiArg, ConvertTo-GuiArgString, Get-GuiCatalog, Get-GuiModeInfo, New-GuiSession, `
     Test-GuiModeNeedsRunRoot, New-GuiRunRoot, Find-GuiPriorRun, Initialize-GuiRunRoot, `
@@ -1217,4 +1248,4 @@ Export-ModuleMember -Function `
     Start-GuiChild, Update-GuiChild, Send-GuiAnswer, Stop-GuiChild, Test-GuiScanAction, `
     Get-GuiPromptTable, Test-GuiPromptMatch, Test-GuiQuestionLike, Get-GuiPendingPrompt, Set-GuiPromptDismissed, Get-GuiShareUrl, Get-GuiShareSkipped, `
     Read-GuiJson, ConvertTo-GuiItems, Get-GuiFindingsView, Get-GuiScannerResult, Get-GuiPersistenceView, Get-GuiDiffView, Get-GuiReportInfo, `
-    Save-GuiSession, Get-GuiWindowModes
+    Save-GuiSession, Get-GuiWindowModes, Get-GuiInstructions
