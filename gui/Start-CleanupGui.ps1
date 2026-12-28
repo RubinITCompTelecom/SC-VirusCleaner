@@ -80,6 +80,9 @@ try {
     $nativeType = [AppDomain]::CurrentDomain.DefineDynamicAssembly($nativeName, [System.Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('SccGuiNative').DefineType('SccGuiNative', 'Public, Abstract, Sealed')
     foreach ($def in @(
             @('SetProcessDpiAwarenessContext', 'user32.dll', [bool], @([IntPtr])),
+            # Only to put the launcher's console behind the window (Show-MainInFront).
+            @('GetConsoleWindow', 'kernel32.dll', [IntPtr], @()),
+            @('SetWindowPos', 'user32.dll', [bool], @([IntPtr], [IntPtr], [int], [int], [int], [int], [uint32])),
             # SYSTEM_POWER_STATUS is 12 bytes: [0] AC line (0 = on battery), [2] battery percent (255 = unknown).
             @('GetSystemPowerStatus', 'kernel32.dll', [bool], @([byte[]])))) {
         $method = $nativeType.DefinePInvokeMethod($def[0], $def[1], 'Public, Static, PinvokeImpl', 'Standard', $def[2], [type[]]$def[3], 'Winapi', 'Auto')
@@ -638,12 +641,22 @@ function New-InstructionsWindow {
     return $w
 }
 
+function Show-MainInFront {
+    # The launcher's console must stay open but never cover the tool. It goes to the back (1 = bottom,
+    # 0x13 = do not move, resize or activate); Topmost on and off lifts the main window even when
+    # Windows refuses it the focus.
+    if (-not $win.IsVisible) { return }
+    try { $console = $script:Native::GetConsoleWindow(); if ($console -ne [IntPtr]::Zero) { [void]$script:Native::SetWindowPos($console, [IntPtr]1, 0, 0, 0, 0, 0x13) } } catch { }
+    $win.Topmost = $true; $win.Topmost = $false
+    [void]$win.Activate()
+}
+
 function Show-Instructions {
     # Not modal: the steps stay open beside the run. One window; a second click brings it forward.
     if ($script:InstructionsWindow) { $script:InstructionsWindow.WindowState = 'Normal'; [void]$script:InstructionsWindow.Activate(); return }
     $w = New-InstructionsWindow
     if ($win.IsLoaded) { $w.Owner = $win }
-    $w.add_Closed({ $script:InstructionsWindow = $null })
+    $w.add_Closed({ $script:InstructionsWindow = $null; Show-MainInFront })
     $script:InstructionsWindow = $w
     $w.Show()
 }
@@ -1993,9 +2006,9 @@ $win.add_Loaded({
             # Test hook (non-elevated only, like every hook): render the start screen once laid out, then close.
             [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ Save-WindowPng; $win.Close() })
         }
-        elseif (-not $ResultPath -and (Test-InstructionsAtStartup)) {
+        elseif (-not $ResultPath) {
             # Once the main window is drawn, so the instructions open on top of it.
-            [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ Show-Instructions })
+            [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ Show-MainInFront; if (Test-InstructionsAtStartup) { Show-Instructions } })
         }
     })
 
