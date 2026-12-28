@@ -2,6 +2,10 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.9] - 2026-12-28 - Red instructions card on the start screen
+
+- The "Read the step-by-step instructions FIRST" card on the start screen is solid red with large bold text.
+
 ## [1.8.14-alpha.8] - 2026-12-28 - Instructions say to disconnect the other computer first
 
 - A red box at the top of the instructions window says to take the computer that was taken over off the internet first (cable and Wi-Fi) and to do the staging on a different, clean computer. It stays in view while the steps scroll.

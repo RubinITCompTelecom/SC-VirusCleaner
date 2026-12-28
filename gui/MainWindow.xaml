@@ -435,10 +435,10 @@
           <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="2,2,6,2">
             <Border x:Name="InstructionsCard" Margin="0,0,0,12" Padding="14,6,6,6" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
-                    BorderBrush="{DynamicResource Brush.Primary}" Background="{DynamicResource Brush.PrimarySoft}">
+                    BorderBrush="{DynamicResource Brush.DangerSolid}" Background="{DynamicResource Brush.DangerSolid}">
               <DockPanel>
-                <Button x:Name="BtnInstructionsCard" DockPanel.Dock="Right" Style="{StaticResource Button.Primary}" Margin="14,0,0,0" VerticalAlignment="Center" Content="Show instructions"/>
-                <TextBlock VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Text="New here? Read the step-by-step instructions first"/>
+                <Button x:Name="BtnInstructionsCard" DockPanel.Dock="Right" Style="{StaticResource Button.Secondary}" FontWeight="Bold" Margin="14,0,0,0" VerticalAlignment="Center" Content="Show instructions"/>
+                <TextBlock VerticalAlignment="Center" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource Brush.DangerForeground}" TextWrapping="Wrap" Text="New here? Read the step-by-step instructions FIRST"/>
               </DockPanel>
             </Border>
             <TextBlock Style="{StaticResource Text.Heading}" FontSize="18" Text="Which part do you want to run?"/>
