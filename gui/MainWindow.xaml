@@ -433,6 +433,16 @@
           <Button x:Name="BtnStart" DockPanel.Dock="Bottom" Style="{StaticResource Button.Primary}" Margin="2,8,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
           <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="2,2,6,2">
+            <Border x:Name="InstructionsCard" Margin="0,0,0,16" Padding="16,12" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
+                    BorderBrush="{DynamicResource Brush.Primary}" Background="{DynamicResource Brush.PrimarySoft}">
+              <DockPanel>
+                <Button x:Name="BtnInstructionsCard" DockPanel.Dock="Right" Style="{StaticResource Button.Primary}" Margin="14,0,0,0" VerticalAlignment="Center" Content="Show instructions"/>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Text="New here? Read the step-by-step instructions first"/>
+                  <TextBlock Style="{StaticResource Text.Muted}" Margin="0,2,0,0" TextWrapping="Wrap" Text="With pictures, from preparing the USB stick to the finished cleanup. No internet needed."/>
+                </StackPanel>
+              </DockPanel>
+            </Border>
             <TextBlock Style="{StaticResource Text.Heading}" FontSize="18" Text="Which part do you want to run?"/>
             <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,14"
                        Text="This window runs the same steps as START-HERE.bat, one at a time, and asks you the same questions. Removal always needs your own confirmation."/>

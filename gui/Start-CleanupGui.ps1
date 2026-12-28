@@ -114,7 +114,7 @@ if (-not $isAdmin -and -not $AllowNotElevated) {
 $xamlText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MainWindow.xaml'))
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$xamlText)))
 $ui = @{}
-$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnInstructions', 'BtnOpenRitRoot', 'BtnUpdate', 'StepperHost', 'StartPanel',
+$controlNames = 'TitleText', 'InfoText', 'RunText', 'BtnInstructions', 'InstructionsCard', 'BtnInstructionsCard', 'BtnOpenRitRoot', 'BtnUpdate', 'StepperHost', 'StartPanel',
 'RbOffline', 'RbOnline', 'RbDetect', 'RbStage', 'SharePanel', 'CbShare', 'BtnStart', 'PriorRunsText',
 'RunPanel', 'StatusTitle', 'StatusDetail', 'Busy', 'Banner', 'BannerText', 'ReviewBar', 'ReviewSummary', 'BtnReviewContinue',
 'CardsHost', 'BtnOpenReport', 'BtnOpenRun', 'BtnRestart', 'BtnNewRun', 'BtnContinueOnline', 'BtnCopy', 'BtnOpenLog', 'ConsoleBox',
@@ -543,6 +543,18 @@ function Add-InstructionText {
     }
 }
 
+# Whether they open at startup (1 or 0) is a small file next to this script, so it travels with the folder on a USB
+# stick. A new version starts without it and shows the instructions again.
+$script:InstructionsChoiceFile = Join-Path $ToolRoot 'gui\instructions-at-startup.txt'
+function Test-InstructionsAtStartup {
+    try { return ([IO.File]::ReadAllText($script:InstructionsChoiceFile).Trim() -ne '0') } catch { return $true }
+}
+function Set-InstructionsAtStartup {
+    param([bool]$Show)
+    # A read-only stick cannot keep the choice: the instructions then simply show again next time.
+    try { [IO.File]::WriteAllText($script:InstructionsChoiceFile, $(if ($Show) { '1' } else { '0' })) } catch { }
+}
+
 function New-InstructionsWindow {
     # Builds (does not show) the README steps as a reading window: text and pictures from this folder.
     $doc = New-Object System.Windows.Documents.FlowDocument
@@ -588,10 +600,29 @@ function New-InstructionsWindow {
     $w.Title = 'SC-VirusCleaner - Instructions'
     $wa = [System.Windows.SystemParameters]::WorkArea
     $w.Width = [Math]::Min(760, $wa.Width - 16); $w.Height = [Math]::Min(780, $wa.Height - 16)
-    $w.WindowStartupLocation = 'CenterScreen'
+    $w.WindowStartupLocation = 'CenterOwner'
     foreach ($k in @($win.Resources.Keys)) { $w.Resources[$k] = $win.Resources[$k] }
-    $w.Background = Get-Brush 'Surface'
-    $w.Content = $viewer
+    $w.Background = Get-Brush 'Surface'; $w.Foreground = Get-Brush 'Foreground'
+    $w.FontFamily = $win.FontFamily; $w.FontSize = $win.FontSize
+    # Bottom bar, always in sight: the startup choice and one clear way back to the tool.
+    $bar = New-Object System.Windows.Controls.DockPanel
+    $bar.Margin = New-Object System.Windows.Thickness(24, 12, 24, 14)
+    [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
+    $close = New-Object System.Windows.Controls.Button
+    $close.Content = 'Close and go to the tool'; $close.IsCancel = $true; $close.Margin = New-Object System.Windows.Thickness(12, 0, 0, 0)
+    Set-ButtonStyle $close 'Primary'
+    [System.Windows.Controls.DockPanel]::SetDock($close, 'Right')
+    $close.add_Click({ param($s, $e) [System.Windows.Window]::GetWindow($s).Close() })
+    $startup = New-Object System.Windows.Controls.CheckBox
+    $startup.Content = 'Show these instructions every time the tool starts'
+    $startup.Foreground = Get-Brush 'Foreground'; $startup.VerticalAlignment = 'Center'
+    $startup.IsChecked = Test-InstructionsAtStartup
+    $startup.add_Click({ param($s, $e) Set-InstructionsAtStartup ([bool]$s.IsChecked) })
+    [void]$bar.Children.Add($close); [void]$bar.Children.Add($startup)
+    $root = New-Object System.Windows.Controls.DockPanel
+    [void]$root.Children.Add($bar); [void]$root.Children.Add($viewer)
+    $w.Content = $root
+    $w.Tag = @{ Viewer = $viewer; Startup = $startup; Close = $close }
     return $w
 }
 
@@ -1704,7 +1735,7 @@ if ($SelfTest) {
     if ($tall.Content.Children[$tall.Content.Children.Count - 1] -isnot [System.Windows.Controls.WrapPanel]) { [void]$fails.Add('the dialog buttons are not below the scrolling part') }
     # The Instructions window starts at the staging step and every picture it names is in this folder.
     $help = New-InstructionsWindow
-    $helpBlocks = @($help.Content.Document.Blocks)
+    $helpBlocks = @($help.Tag.Viewer.Document.Blocks)
     $helpFirst = (New-Object System.Windows.Documents.TextRange $helpBlocks[0].ContentStart, $helpBlocks[0].ContentEnd).Text
     if ($helpFirst -notmatch '^2\. ') { [void]$fails.Add('the instructions do not start at the staging step: ' + $helpFirst) }
     $helpPictures = @($helpBlocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] }).Count
@@ -1799,6 +1830,7 @@ $ui.BtnRestart.add_Click({
     })
 $ui.BtnUpdate.add_Click({ Invoke-ToolUpdate })
 $ui.BtnInstructions.add_Click({ Show-Instructions })
+$ui.BtnInstructionsCard.add_Click({ Show-Instructions })
 $ui.BtnOpenRitRoot.add_Click({ if (Test-Path -LiteralPath $RitRoot -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $RitRoot + '"') } })
 $ui.BtnOpenRun.add_Click({ if ($script:Session -and $script:Session.RunRoot) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:Session.RunRoot + '"') } })
 $ui.BtnOpenReport.add_Click({ if ($script:Session) { $path = Expand-GuiTokens -Session $script:Session -Text '{ShareReport}'; if (Test-Path -LiteralPath $path -PathType Leaf) { Start-Process -FilePath $path } } })
@@ -1945,6 +1977,10 @@ $win.add_Loaded({
         elseif ($ResultPath -and $RenderPng) {
             # Test hook (non-elevated only, like every hook): render the start screen once laid out, then close.
             [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ Save-WindowPng; $win.Close() })
+        }
+        elseif (-not $ResultPath -and (Test-InstructionsAtStartup)) {
+            # Once the main window is drawn, so the instructions open on top of it.
+            [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ Show-Instructions })
         }
     })
 

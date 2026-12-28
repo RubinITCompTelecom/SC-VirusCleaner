@@ -9,3 +9,4 @@ relay/inbox/
 relay/*.age
 __pycache__/
 *.py[cod]
+gui/instructions-at-startup.txt

@@ -44,16 +44,16 @@ Do all of this on the second, clean computer while it is online:
 1. Click the downloaded zip file once, then click **Extract all** and **Extract**.
 2. Open the extracted **SC-VirusCleaner** folder and double-click **START-HERE-GUI**. When Windows asks for
    permission, click **Yes**.
-3. Pick **Stage tools only - download for later (needs internet)** and click **Start**.
+3. Pick **Part 1 - Stage tools: download for later (needs internet)** and click **Start**.
 4. Wait until the green bar at the top says **Staging finished.** That downloads the offline tools and virus
    scanners into the **SC-VirusCleaner** folder without changing or cleaning anything on this second computer.
 5. Close the window, copy the whole **SC-VirusCleaner** folder onto your USB stick, and plug the USB stick
    and charger into the computer that was taken over.
 
-This puts the Kaspersky virus scanner (KVRT) onto the USB stick so **Offline** can scan for other malware on
+This puts the Kaspersky virus scanner (KVRT) onto the USB stick so **Part 2 - Offline** can scan for other malware on
 the taken-over computer while the internet is still off. It also downloads ESET Online Scanner into the same
-folder for later (ESET and Malwarebytes need internet, so those wait for **Online**). If you skip staging,
-**Offline** still removes ScreenConnect and just skips the offline virus scan.
+folder for later (ESET and Malwarebytes need internet, so those wait for **Part 3 - Online**). If you skip
+staging, **Part 2 - Offline** still removes ScreenConnect and just skips the offline virus scan.
 
 ![File Explorer with the downloaded zip selected and the Extract all button marked](docs/images/step-2.png)
 
@@ -64,26 +64,26 @@ permission, click **Yes**.
 
 ![The SC-VirusCleaner folder with the START-HERE-GUI file marked](docs/images/step-3.png)
 
-### 4. Choose Offline and start
+### 4. Choose Part 2 - Offline and start
 
-In the window, click **Offline - cleanup, no internet needed**, then click **Start**. Wait while it checks the
+In the window, click **Part 2 - Offline: cleanup, no internet needed**, then click **Start**. Wait while it checks the
 computer.
 
-![The start screen with Offline - cleanup, no internet needed picked](docs/images/gui-start.png)
+![The start screen with the Offline choice picked](docs/images/gui-start.png)
 
 ### 5. Check what it found
 
 Each copy of ScreenConnect shows as a card, set to **Remove (quarantine, never delete)**. If your IT person also
 uses ScreenConnect, ask them which card is theirs and pick **Keep (this one is legitimate)** on it. Then click
-**Continue to removal**.
+**Review removal** (the picture shows its old name, Continue to removal).
 
-![An Offline run with one ScreenConnect card, the Remove choice and the Continue to removal button marked](docs/images/step-5.png)
+![An Offline run with one ScreenConnect card, the Remove choice and the button that continues to the removal marked](docs/images/step-5.png)
 
 ### 6. Confirm the removal
 
 Click the red **Remove** button. If you downloaded the offline tools in Step 2, the window will offer to run
 the Kaspersky virus scan next; run it if you have time, or skip it and scan later when the computer is back
-online. If any other question is unclear, click **Skip**, **Skip all scans** or **Remove nothing**. Your IT
+online. If any other question is unclear, click **Skip**, **Skip all scans** or **Skip removal**. Your IT
 person can do those parts later.
 
 ![The Confirm removal box with the red Remove button](docs/images/gui-confirm-remove.png)
@@ -101,7 +101,7 @@ your desktop.
   the computer back on the internet; do that and click **It is online - continue**. This runs antivirus scans for
   anything else the scammer left.
 - To get the newest version of the tool, click **Get latest version** at the top of the window (needs the internet).
-  The tools that **Stage tools** already downloaded come along: the new version copies them from the old one (only files that still match what was downloaded and carry a valid Microsoft, Kaspersky or ESET signature), so they are not downloaded again and Offline still has them.
+  The tools that **Part 1 - Stage tools** already downloaded come along: the new version copies them from the old one (only files that still match what was downloaded and carry a valid Microsoft, Kaspersky or ESET signature), so they are not downloaded again and Part 2 (Offline) still has them.
 - Ask your IT person about Remote Access Tool Blocker, so the scammer can't talk you into installing another program
   like this. The **Get the blocker** button in the window links to it.
 
@@ -163,7 +163,7 @@ If the block happens when the launcher asks for elevation, `START-HERE-GUI.bat` 
 
 ### One-line install
 
-Run this on a separate, clean PC first (not the infected one), choose **Stage tools only** (or run
+Run this on a separate, clean PC first (not the infected one), choose **Part 1 - Stage tools** (or run
 `files\START-HERE.bat --stage`), and copy the extracted folder to a USB stick.
 
 ```powershell
@@ -174,20 +174,20 @@ Read [`install-latest.ps1`](install-latest.ps1) first if you prefer; it only dow
 extracts and launches. Running it again with the same version opens the existing copy.
 
 You need Windows 10 or 11, an administrator account (the launcher asks once through UAC), and PowerShell
-5.1 (built in). Internet is only needed on the clean PC for staging and later for the Online half.
+5.1 (built in). Internet is only needed on the clean PC for staging and later for Part 3 (Online).
 
 ### Using the window
 
 Double-click `START-HERE-GUI.bat`, approve the administrator prompt, pick what to run and press **Start**.
 
-![Start screen: choose Offline, Online, Detect only or Stage tools](docs/images/gui-start.png)
+![Start screen: choose Part 1 (Stage tools), Part 2 (Offline), Part 3 (Online) or Detect only](docs/images/gui-start.png)
 
 | Choice | Internet | What it does |
 |---|---|---|
-| **Offline** | not needed | Preflight, before snapshot, detection, removal of the ScreenConnect you choose, optional staged KVRT scan, persistence review, optional power-options repair, after snapshot + diff, local report. Missing KVRT is skipped. ESET and Malwarebytes run in Online mode. Downloads and uploads nothing. |
-| **Online** | needed | Downloads and runs KVRT, ESET Online Scanner and Malwarebytes, checks startup items again after the scans, optional AV uninstall, shares the report if the box is ticked. Continues this PC's last Offline run (the default next step after the first Offline scan); otherwise offers cleanup first or scanners only. |
+| **Part 1 - Stage tools** | needed | Run this first on a separate, clean PC. Downloads the Sysinternals pack, KVRT and ESET into `files\tools\` so you can copy the folder to a USB stick. Changes nothing on that PC. |
+| **Part 2 - Offline** | not needed | Preflight, before snapshot, detection, removal of the ScreenConnect you choose, optional staged KVRT scan, persistence review, optional power-options repair, after snapshot + diff, local report. Missing KVRT is skipped. ESET and Malwarebytes run in Part 3 (Online). Downloads and uploads nothing. |
+| **Part 3 - Online** | needed | Downloads and runs KVRT, ESET Online Scanner and Malwarebytes, checks startup items again after the scans, optional AV uninstall, shares the report if the box is ticked. Continues this PC's last Part 2 (Offline) run (the default next step after the first Offline scan); otherwise offers cleanup first or scanners only. |
 | **Detect only** | not needed | Preflight, snapshot, detection and the report. Changes nothing. Use it to look before you decide. |
-| **Stage tools** | needed | Run this first on a separate, clean PC. Downloads the Sysinternals pack, KVRT and ESET into `files\tools\` so you can copy the folder to a USB stick. Changes nothing on that PC. |
 
 The left column shows every step and its state (done, skipped and why, failed). The console at the
 bottom shows the scripts' own output live. **Open log** opens the full log; **Open RIT-SCC folder**
@@ -224,10 +224,10 @@ Assume the scammer can still get in, especially if you see the icon:
 
 1. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) first so the scammer is cut
    off right away.
-2. **Stage tools on a separate, clean computer**, not on the infected PC: run **Stage tools only** (or
+2. **Stage tools on a separate, clean computer**, not on the infected PC: run **Part 1 - Stage tools** (or
    `files\START-HERE.bat --stage`) on your own PC, copy the whole folder to a USB stick, and plug the stick
    in. Do not go online on the infected PC to download anything.
-3. **Run Offline first.** Only reconnect and run **Online** once the Offline run has removed
+3. **Run Part 2 - Offline first.** Only reconnect and run **Part 3 - Online** once the Offline run has removed
    ScreenConnect.
 
 **Never connect to a suspect PC through ScreenConnect** (yours or anyone's): no remote session, no
@@ -275,28 +275,28 @@ contain sensitive data. The ConnectWise package and MicroBin paste exclude this 
 
 1. **Take the infected PC off the network** (unplug the cable, turn Wi-Fi off) first so the scammer is cut
    off immediately.
-2. **Build the USB stick on a separate, clean computer.** Download the release there, run **Stage tools
-   only** (or `files\START-HERE.bat --stage`) to pull the Sysinternals pack, KVRT and ESET into `files\tools\`,
+2. **Build the USB stick on a separate, clean computer.** Download the release there, run **Part 1 -
+   Stage tools** (or `files\START-HERE.bat --stage`) to pull the Sysinternals pack, KVRT and ESET into `files\tools\`,
    copy the whole `SC-VirusCleaner` folder onto a USB stick, and plug it into the infected PC. Do not go online
    on the infected PC to download anything.
-3. Run **Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
+3. Run **Part 2 - Offline**. For each ScreenConnect instance choose **Remove** (the default) or **Keep** (for
    example the customer's own support agent). The confirmation lists them, with any ScreenConnect
    installer files from user folders as tick boxes (all ticked; untick a file to leave it in place).
    Click the red **Remove** button to confirm. If you keep every instance, choose **Skip removal** or, when
    installer files remain, **Review installer files** (you can quarantine selected files or skip
    quarantine and keep them all). If KVRT was staged in step 2, Offline offers to run it next
-   (missing KVRT is skipped; ESET and Malwarebytes wait for Online).
+   (missing KVRT is skipped; ESET and Malwarebytes wait for Part 3 - Online).
 
    ![Removal confirmation: REMOVE and KEEP per instance, installer files as tick boxes, one-click Remove](docs/images/gui-confirm-remove.png)
 
 4. When asked to open the review windows, choose **Open the review windows** and go through them (see below).
 5. Read the report. It opens by itself and a copy is left on the Desktop, named after the PC and the
    date and time of the run.
-6. Press **Continue rest of the scan** (next to **Start over**), or run **Online** from the start screen. Click **Continue rest of the scan** (the default next step after the first Offline scan). The window then asks you to **put the machine online now**: reconnect it and click **It is online - continue**, then run the scanners you want.
+6. Press **Continue rest of the scan** (next to **Start over**), or run **Part 3 - Online** from the start screen. Click **Continue rest of the scan** (the default next step after the first Offline scan). The window then asks you to **put the machine online now**: reconnect it and click **It is online - continue**, then run the scanners you want.
    If *Share the sanitized report* is ticked (it is by default), the report is shared at the end and the
    link appears in the window and in the report. Untick it and nothing is uploaded.
 
-A PC that must stay offline: run only **Offline**. Everything stays in `C:\RIT-SCC\<PC>-<id>\` and
+A PC that must stay offline: run only **Part 2 - Offline**. Everything stays in `C:\RIT-SCC\<PC>-<id>\` and
 nothing is shared.
 
 ### The review windows: go through them
@@ -338,7 +338,7 @@ the user can tamper with it between the two halves):
 | File / folder | What it is |
 |---|---|
 | `report.html` | The investigation report (copies on the Desktop and in `C:\RIT-SCC\Reports`, see below). Instances, relay hosts, install dates, startup items found, before/after diff, scanner results, a credential-reset checklist. |
-| `report-after-scans.html` | Online half: the report rebuilt after the scanners. This is the one that is shared. |
+| `report-after-scans.html` | Part 3 (Online): the report rebuilt after the scanners. This is the one that is shared. |
 | `connectwise-report.zip` | Sanitized package (report JSON, technician summary, manifest) for the ConnectWise Trust Center. **Never sent automatically.** |
 | `quarantine\quarantine.zip`, `removal-manifest.json` | Everything removed, **moved here, never deleted**, with original path and hash. ScreenConnect installer files found in users' Downloads, Desktop, Documents and Temp folders go to `quarantine\installer-files\`. At the end of the removal the quarantine is packed into `quarantine\quarantine.zip`: the zip is opened again and every entry checked against the SHA-256 of its file before the loose copy is removed, so nothing runnable is left loose. If the zip cannot be made, the files stay loose. When a move waits for a reboot, the reboot-resume run makes the zip. Startup files removed by the persistence review are zipped the same way in `persistence\quarantine\quarantine.zip`. |
 | `detect\`, snapshots, `logs\` | Raw evidence, before/after snapshots and every step's log. |
@@ -348,7 +348,7 @@ read, to the Desktop and to `C:\RIT-SCC\Reports`:
 
 `SC-VirusCleaner report - FRONTDESK-PC - 2026-12-14 15.30.07.html`
 
-The date and time are when that run started; a report from the Online half ends in ` - after scans`.
+The date and time are when that run started; a report from Part 3 (Online) ends in ` - after scans`.
 A later run gets its own file and never replaces an earlier one. `C:\RIT-SCC\Reports` keeps every
 report of every run on this PC and is never cleaned, so it is the place to look when the Desktop copy
 is gone.
@@ -357,10 +357,10 @@ Preflight also tries to create a System Restore point and export key registry hi
 changed (see `preflight.ps1` and `SystemRestore.psm1`). Windows can decline a new restore point if one was made
 recently; the log says so.
 
-**Sharing (your choice).** The Online choice has a tick box, *Share the sanitized report*, ticked by
+**Sharing (your choice).** **Part 3 - Online** has a tick box, *Share the sanitized report*, ticked by
 default. Ticked: the report is posted to the MicroBin server in `files\microbin-url.txt` (read-only,
 deleted after one week) and the link goes at the top of the report. Unticked: nothing is uploaded and
-everything stays on this PC. The Offline half and Detect only never upload anything.
+everything stays on this PC. **Part 2 - Offline** and **Detect only** never upload anything.
 
 Only ScreenConnect relay hosts, instance IDs and thumbprints, file names and hashes, install dates and an
 anonymous PC ID (a short hash, not the computer name) are shared. Nothing personal leaves the PC: no computer

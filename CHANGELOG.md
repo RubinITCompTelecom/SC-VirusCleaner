@@ -2,6 +2,12 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.6] - 2026-12-28 - Instructions open at startup; README names match the buttons
+
+- The step-by-step instructions open by themselves when the tool starts. Untick "Show these instructions every time the tool starts" to stop that; the choice is kept in the tool folder (`gui\instructions-at-startup.txt`), so it travels with a USB stick, and a new version shows them again.
+- The start screen has a "Read the step-by-step instructions first" card with a **Show instructions** button above the choices.
+- README (also shown by the in-app instructions): the choices and buttons are named as they are in the window (Part 1 - Stage tools, Part 2 - Offline, Part 3 - Online, Review removal, Skip removal).
+
 ## [1.8.14-alpha.5] - 2026-12-28 - Step-by-step instructions inside the window
 
 - The window has a **Step-by-step instructions** link under the title. It shows the README steps, from staging (step 2) to "How to undo it", with their pictures, in a window inside the app. It needs no internet or browser and stays open while a run is going.
