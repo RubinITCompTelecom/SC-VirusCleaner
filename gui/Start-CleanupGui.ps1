@@ -1926,10 +1926,12 @@ function Update-CompactLayout {
         $script:Compact.Height = $short
     }
     # The Remote Access Tool Blocker panel in the header. Short window: the sentence goes. Narrow window:
-    # only the button stays, named after the tool, so the PC / mode line next to it does not wrap.
-    $ui.RatBlockerText.Visibility = $(if ($narrow -or $short) { 'Collapsed' } else { 'Visible' })
-    $ui.RatBlockerTitle.Visibility = $(if ($narrow) { 'Collapsed' } else { 'Visible' })
-    $ui.BtnRatBlocker.Content = $(if ($narrow) { 'Remote Access Tool Blocker ' } else { 'Get the blocker ' }) + [char]0x2197
+    # only the button stays, named after the tool, so the title and the PC / mode line next to it fit.
+    # The header needs more width than the compact layout's 1000 for the title with its whole version.
+    $tight = ($win.ActualWidth -gt 0 -and $win.ActualWidth -lt 1100)
+    $ui.RatBlockerText.Visibility = $(if ($tight -or $short) { 'Collapsed' } else { 'Visible' })
+    $ui.RatBlockerTitle.Visibility = $(if ($tight) { 'Collapsed' } else { 'Visible' })
+    $ui.BtnRatBlocker.Content = $(if ($tight) { 'Remote Access Tool Blocker ' } else { 'Get the blocker ' }) + [char]0x2197
 }
 function Update-TextMode {
     # Display text is sharpest at 100%; at higher scales Ideal text looks better. Follows the monitor.

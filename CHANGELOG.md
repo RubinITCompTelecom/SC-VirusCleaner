@@ -2,6 +2,12 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.7] - 2026-12-28 - Whole version in the title, Part 2 in sight, new pictures
+
+- The title shows the whole version number: the two header buttons sit one above the other, and in windows narrower than 1100 the Remote Access Tool Blocker panel shrinks to its button.
+- The start screen shows Part 2 - Offline (the choice already picked) without scrolling at the normal window size: the instructions card is one line, and the "runs the same steps as START-HERE.bat" note moved below the choices.
+- New pictures for steps 4, 5 and 6 and for the finished run, with the current name and buttons.
+
 ## [1.8.14-alpha.6] - 2026-12-28 - Instructions open at startup; README names match the buttons
 
 - The step-by-step instructions open by themselves when the tool starts. Untick "Show these instructions every time the tool starts" to stop that; the choice is kept in the tool folder (`gui\instructions-at-startup.txt`), so it travels with a USB stick, and a new version shows them again.

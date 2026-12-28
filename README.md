@@ -75,9 +75,9 @@ computer.
 
 Each copy of ScreenConnect shows as a card, set to **Remove (quarantine, never delete)**. If your IT person also
 uses ScreenConnect, ask them which card is theirs and pick **Keep (this one is legitimate)** on it. Then click
-**Review removal** (the picture shows its old name, Continue to removal).
+**Review removal**.
 
-![An Offline run with one ScreenConnect card, the Remove choice and the button that continues to the removal marked](docs/images/step-5.png)
+![An Offline run with one ScreenConnect card, the Remove choice and the Review removal button marked](docs/images/step-5.png)
 
 ### 6. Confirm the removal
 
@@ -122,8 +122,7 @@ person.
 
 ## For technicians
 
-*Formerly ScreenConnect Cleanup. Releases up to 1.8.13-beta.5 carry the old name. The screenshots on this page were
-taken under the old name and still show it.*
+*Formerly ScreenConnect Cleanup. Releases up to 1.8.13-beta.5 carry the old name.*
 
 A Windows technician tool for PCs where a scammer got remote access through ScreenConnect. It usually
 gets there from an **invite email the user clicked** (a fake invoice, meeting or "document shared with
