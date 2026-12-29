@@ -2,6 +2,11 @@
 
 Semantic versions. The deploy zip is named `SC-VirusCleaner-v<VER>.zip` (up to 1.8.13-beta.5:
 `screenconnect-cleanup-v<VER>.zip`) and carries a `VERSION` file so each build is self-identifying.
+## [1.8.14-alpha.11] - 2026-12-29 - Instructions use the design system
+
+- The instructions card on the start screen and the pinned FIRST banner in the instructions window now use the shared design tokens and styles (`Banner.Danger`, `Banner.DangerFullBleed`, `Text.BannerCard`, `Text.BannerTitle`, `Text.BannerBody`, `Button.Banner`, `Space.CardTight`, `Space.Banner`) instead of inline font sizes, weights and padding.
+- The instructions page, headings, paragraphs and list items use the shared `Instruction.*` styles and `Space.Document` page padding, so they follow the same typography, spacing and light/dark theme as the rest of the window.
+
 ## [1.8.14-alpha.10] - 2026-12-28 - The console stays behind the window
 
 - The black console the launcher opens no longer covers the tool: it goes behind the main window when the tool starts and when the instructions are closed. It stays open, as before.

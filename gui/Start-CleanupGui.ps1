@@ -561,10 +561,8 @@ function Set-InstructionsAtStartup {
 function New-InstructionsWindow {
     # Builds (does not show) the README steps as a reading window: text and pictures from this folder.
     $doc = New-Object System.Windows.Documents.FlowDocument
-    $doc.FontFamily = $win.FontFamily; $doc.FontSize = 14
-    $doc.Foreground = Get-Brush 'Foreground'
-    $doc.PagePadding = New-Object System.Windows.Thickness(24, 12, 24, 24)
-    $doc.TextAlignment = 'Left'
+    $doc.Style = $win.FindResource('Instruction.Document')
+    $doc.FontFamily = $win.FontFamily
     $blocks = @(Get-GuiInstructions -Path (Join-Path $ToolRoot 'README.md'))
     if ($blocks.Count -eq 0) {
         $blocks = @([pscustomobject]@{ Kind = 'Paragraph'; Text = 'README.md is missing from this copy of the tool, so the instructions cannot be shown. Download the newest release again.' })
@@ -586,14 +584,11 @@ function New-InstructionsWindow {
             } catch { $b = [pscustomobject]@{ Kind = 'Paragraph'; Text = ('(Picture: ' + $b.Alt + ')') } }
         }
         $p = New-Object System.Windows.Documents.Paragraph
-        if ($b.Kind -eq 'Heading') {
-            $p.FontSize = 19; $p.FontWeight = 'SemiBold'
-            $p.Margin = New-Object System.Windows.Thickness(0, 18, 0, 8)
-        } elseif ($b.Kind -eq 'Item') {
-            $p.Margin = New-Object System.Windows.Thickness(24, 0, 0, 6)
-            $p.TextIndent = -18
+        if ($b.Kind -eq 'Heading') { $p.Style = $win.FindResource('Instruction.Heading') }
+        elseif ($b.Kind -eq 'Item') {
+            $p.Style = $win.FindResource('Instruction.Item')
             $p.Inlines.Add((New-Object System.Windows.Documents.Run ($b.Marker + ' ')))
-        } else { $p.Margin = New-Object System.Windows.Thickness(0, 0, 0, 10) }
+        } else { $p.Style = $win.FindResource('Instruction.Body') }
         Add-InstructionText $p.Inlines $b.Text
         $doc.Blocks.Add($p)
     }
@@ -609,7 +604,7 @@ function New-InstructionsWindow {
     $w.FontFamily = $win.FontFamily; $w.FontSize = $win.FontSize
     # Bottom bar, always in sight: the startup choice and one clear way back to the tool.
     $bar = New-Object System.Windows.Controls.DockPanel
-    $bar.Margin = New-Object System.Windows.Thickness(24, 12, 24, 14)
+    $bar.Margin = $win.FindResource('Space.Banner')
     [System.Windows.Controls.DockPanel]::SetDock($bar, 'Bottom')
     $close = New-Object System.Windows.Controls.Button
     $close.Content = 'Close and go to the tool'; $close.IsCancel = $true; $close.Margin = New-Object System.Windows.Thickness(12, 0, 0, 0)
@@ -625,13 +620,13 @@ function New-InstructionsWindow {
     $root = New-Object System.Windows.Controls.DockPanel
     # Step 1 of the README comes before staging, so it is pinned above the steps and never scrolls away.
     $first = New-Object System.Windows.Controls.Border
-    $first.Background = Get-Brush 'DangerSolid'; $first.Padding = New-Object System.Windows.Thickness(24, 12, 24, 14)
+    $first.Style = $win.FindResource('Banner.DangerFullBleed')
     [System.Windows.Controls.DockPanel]::SetDock($first, 'Top')
     $firstText = New-Object System.Windows.Controls.StackPanel
-    foreach ($line in @(@('FIRST: disconnect the other computer', 20, 'Bold'),
-            @('Make sure the computer that was taken over is off the internet before you do anything else: unplug its network cable and turn its Wi-Fi off. Do the staging below on a different, clean computer.', 14, 'Normal'))) {
+    foreach ($line in @(@('Text.BannerTitle', 'FIRST: disconnect the other computer'),
+            @('Text.BannerBody', 'Make sure the computer that was taken over is off the internet before you do anything else: unplug its network cable and turn its Wi-Fi off. Do the staging below on a different, clean computer.'))) {
         $t = New-Object System.Windows.Controls.TextBlock
-        $t.Text = $line[0]; $t.FontSize = $line[1]; $t.FontWeight = $line[2]; $t.TextWrapping = 'Wrap'; $t.Foreground = Get-Brush 'DangerForeground'
+        $t.Style = $win.FindResource($line[0]); $t.Text = $line[1]
         [void]$firstText.Children.Add($t)
     }
     $first.Child = $firstText
@@ -1766,6 +1761,14 @@ if ($SelfTest) {
     if ($help.Tag.First.Child.Children[0].Text -notmatch 'disconnect the other computer') { [void]$fails.Add('the instructions do not say to disconnect the other computer first') }
     $helpPictures = @($helpBlocks | Where-Object { $_ -is [System.Windows.Documents.BlockUIContainer] }).Count
     if ($helpPictures -ne @(Get-GuiInstructions -Path (Join-Path $ToolRoot 'README.md') | Where-Object { $_.Kind -eq 'Image' }).Count -or $helpPictures -eq 0) { [void]$fails.Add('the instructions are missing pictures: ' + $helpPictures) }
+    # The instructions are part of the design system: the shared document, paragraph, banner and text styles.
+    if ($help.Tag.Viewer.Document.Style -ne $win.FindResource('Instruction.Document')) { [void]$fails.Add('the instructions page does not use the shared document style') }
+    if ($help.Tag.First.Style -ne $win.FindResource('Banner.DangerFullBleed')) { [void]$fails.Add('the FIRST banner does not use the shared danger banner style') }
+    if ($help.Tag.First.Child.Children[0].Style -ne $win.FindResource('Text.BannerTitle') -or $help.Tag.First.Child.Children[1].Style -ne $win.FindResource('Text.BannerBody')) { [void]$fails.Add('the FIRST banner text does not use the shared banner text styles') }
+    $helpParas = @($helpBlocks | Where-Object { $_ -is [System.Windows.Documents.Paragraph] })
+    if ($helpParas.Count -eq 0 -or @($helpParas | Where-Object { $null -eq $_.Style }).Count -gt 0) { [void]$fails.Add('an instructions paragraph does not use a shared Instruction.* style') }
+    elseif ($helpParas[0].Style -ne $win.FindResource('Instruction.Heading')) { [void]$fails.Add('the first instructions heading does not use the shared heading style') }
+    if ($ui.InstructionsCard.Style -ne $win.FindResource('Banner.Danger')) { [void]$fails.Add('the instructions card does not use the shared danger banner style') }
     # Power warning: big, red, with the battery level; gone once the charger is in.
     Set-PowerWarning -OnBattery $true -Percent 43
     if ($ui.PowerWarning.Visibility -ne 'Visible' -or $ui.PowerWarningDetail.Text -notmatch 'battery 43%') { [void]$fails.Add('the not-on-power warning is not shown when the PC runs on its battery') }
@@ -1781,6 +1784,8 @@ if ($SelfTest) {
     if (($light -join ',') -ne ($dark -join ',')) { [void]$fails.Add('light and dark palettes define different tokens') }
     $src = [IO.File]::ReadAllText($PSCommandPath)
     foreach ($m in [regex]::Matches($src, "Get-Brush '(\w+)'")) { if ($light -notcontains ('Brush.' + $m.Groups[1].Value)) { [void]$fails.Add('unknown token: ' + $m.Groups[1].Value) } }
+    $resourceKeys = @($win.Resources.Keys)
+    foreach ($m in [regex]::Matches($src, "FindResource\('([\w\.]+)'\)")) { if ($resourceKeys -notcontains $m.Groups[1].Value) { [void]$fails.Add('unknown style or token: ' + $m.Groups[1].Value) } }
     if ($RenderPng) {
         # Test hook: draw the removal confirmation (not shown) to a PNG, to look at the dialog design.
         $dw = New-DialogWindow -Title 'Confirm removal' `

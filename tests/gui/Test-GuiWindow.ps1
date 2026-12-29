@@ -163,6 +163,7 @@ try {
     Write-Host 'Design tokens and removal buttons (built for real, not shown)' -ForegroundColor Cyan
     Check ($guiCode -notmatch "#[0-9A-Fa-f]{6}\b" -and $guiCode -notmatch 'BrushConverter') 'the window script names no colour: every colour is a design token from MainWindow.xaml'
     Check ($xaml -match 'x:Key="Theme.Dark"') 'MainWindow.xaml defines the dark palette next to the light one'
+    Check ($xaml -match 'x:Key="Banner\.Danger"' -and $xaml -match 'x:Key="Instruction\.Document"' -and $xaml -match 'x:Key="Text\.BannerCard"' -and (($xaml -match '(?s)x:Name="InstructionsCard"[^>]*Style="\{StaticResource Banner\.Danger\}"') -and ($guiCode -match "FindResource\('Banner\.DangerFullBleed'\)") -and ($guiCode -match "FindResource\('Instruction\.Heading'\)"))) 'the instructions card and window use the shared design styles and tokens'
     foreach ($t in 'Light', 'Dark') {
         $st = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -STA -ExecutionPolicy Bypass -File $guiPath -SelfTest -AllowNotElevated -Theme $t 2>&1
         $txt = ($st | Out-String)

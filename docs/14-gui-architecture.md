@@ -650,6 +650,20 @@ Deliberately not changed, with the reason:
   links. `-TestSize` and `-RenderScale` are test hooks, honoured only in a non-elevated window, like the
   others. Offscreen renders at 125% and 150% were inspected; a real scaled laptop is still item 4 of 12.4.
 
+### 12.9 Instructions in the design system (2026-12-29)
+
+- The instructions card on the start screen and the pinned FIRST banner in the instructions window
+  use the shared `Banner.Danger` / `Banner.DangerFullBleed` border style and the `Text.BannerCard`,
+  `Text.BannerTitle`, `Text.BannerBody` and `Button.Banner` styles, with the `Space.CardTight` and
+  `Space.Banner` spacing tokens. No inline font size, weight, padding or colour remains in those
+  callouts.
+- The instructions page (the README steps built by `New-InstructionsWindow`) uses the
+  `Instruction.Document`, `Instruction.Heading`, `Instruction.Body` and `Instruction.Item` styles
+  and the `Space.Document` page padding, so its typography, spacing and colours follow the design
+  tokens in both themes.
+- `-SelfTest` checks that the instructions card, FIRST banner, document and paragraphs use those
+  styles, and that every literal style or token the script asks for with `FindResource` exists.
+
 ### 12.4 Not testable by an agent - the owner, on a real PC (add to `docs/09`)
 
 **Everything below is still open.** The window, the removal path and the online half have been

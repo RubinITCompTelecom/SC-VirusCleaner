@@ -89,6 +89,9 @@
     <CornerRadius x:Key="Radius.Control">6</CornerRadius>
     <CornerRadius x:Key="Radius.Card">10</CornerRadius>
     <Thickness x:Key="Space.Card">16,14,16,14</Thickness>
+    <Thickness x:Key="Space.CardTight">14,6,6,6</Thickness>
+    <Thickness x:Key="Space.Banner">24,12,24,14</Thickness>
+    <Thickness x:Key="Space.Document">24,12,24,24</Thickness>
 
     <!-- ===================================================================================
          Components
@@ -114,6 +117,58 @@
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Foreground" Value="{DynamicResource Brush.Subtle}"/>
+    </Style>
+
+    <!-- Danger banner (solid red, white text) and its text, shared by the instructions card and
+         the pinned FIRST banner in the instructions window. -->
+    <Style x:Key="Banner.Danger" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Brush.DangerSolid}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Brush.DangerSolid}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="{StaticResource Radius.Card}"/>
+      <Setter Property="Padding" Value="{StaticResource Space.Banner}"/>
+    </Style>
+    <!-- The same banner across the top of a separate window: full-bleed, so the corners stay square. -->
+    <Style x:Key="Banner.DangerFullBleed" TargetType="Border" BasedOn="{StaticResource Banner.Danger}">
+      <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style x:Key="Text.BannerTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="20"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.DangerForeground}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Text.BannerBody" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.DangerForeground}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Text.BannerCard" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="18"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.DangerForeground}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- The step-by-step instructions view (the README steps read inside the window). -->
+    <Style x:Key="Instruction.Document" TargetType="FlowDocument">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Foreground}"/>
+      <Setter Property="PagePadding" Value="{StaticResource Space.Document}"/>
+      <Setter Property="TextAlignment" Value="Left"/>
+    </Style>
+    <Style x:Key="Instruction.Heading" TargetType="Paragraph">
+      <Setter Property="FontSize" Value="19"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,18,0,8"/>
+    </Style>
+    <Style x:Key="Instruction.Body" TargetType="Paragraph">
+      <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+    <Style x:Key="Instruction.Item" TargetType="Paragraph">
+      <Setter Property="Margin" Value="24,0,0,6"/>
+      <Setter Property="TextIndent" Value="-18"/>
     </Style>
 
     <!-- Buttons: one template, variants differ only in their tokens. -->
@@ -189,6 +244,9 @@
       <Setter Property="Foreground" Value="{DynamicResource Brush.Muted}"/>
       <Setter Property="Padding" Value="10,5"/>
       <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style x:Key="Button.Banner" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+      <Setter Property="FontWeight" Value="Bold"/>
     </Style>
 
     <!-- A mode is a whole selectable card: title + description, a radio dot, a clear selected state. -->
@@ -434,11 +492,10 @@
           <Button x:Name="BtnStart" DockPanel.Dock="Bottom" Style="{StaticResource Button.Primary}" Margin="2,8,0,0" Content="Start" HorizontalAlignment="Left" MinWidth="120"/>
           <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="2,2,6,2">
-            <Border x:Name="InstructionsCard" Margin="0,0,0,12" Padding="14,6,6,6" BorderThickness="1" CornerRadius="{StaticResource Radius.Card}"
-                    BorderBrush="{DynamicResource Brush.DangerSolid}" Background="{DynamicResource Brush.DangerSolid}">
+            <Border x:Name="InstructionsCard" Margin="0,0,0,12" Style="{StaticResource Banner.Danger}" Padding="{StaticResource Space.CardTight}">
               <DockPanel>
-                <Button x:Name="BtnInstructionsCard" DockPanel.Dock="Right" Style="{StaticResource Button.Secondary}" FontWeight="Bold" Margin="14,0,0,0" VerticalAlignment="Center" Content="Show instructions"/>
-                <TextBlock VerticalAlignment="Center" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource Brush.DangerForeground}" TextWrapping="Wrap" Text="New here? Read the step-by-step instructions FIRST"/>
+                <Button x:Name="BtnInstructionsCard" DockPanel.Dock="Right" Style="{StaticResource Button.Banner}" Margin="14,0,0,0" VerticalAlignment="Center" Content="Show instructions"/>
+                <TextBlock Style="{StaticResource Text.BannerCard}" Text="New here? Read the step-by-step instructions FIRST"/>
               </DockPanel>
             </Border>
             <TextBlock Style="{StaticResource Text.Heading}" FontSize="18" Text="Which part do you want to run?"/>
